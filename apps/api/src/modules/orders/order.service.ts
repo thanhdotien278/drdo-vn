@@ -14,6 +14,7 @@ import { LoyaltyLedgerEntryModel } from '../../models/LoyaltyLedgerEntry.js';
 import { ProductModel, primaryImage, type ProductDocument, type ProductVariant } from '../../models/Product.js';
 import type { UserDto } from '../auth/auth.dto.js';
 import { ApiError } from '../../utils/apiError.js';
+import { formatSafeError } from '../../utils/logSanitizer.js';
 import { buildPageMeta, paginationQuerySchema, skipForPage } from '../../utils/pagination.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit } from '../audit/audit.service.js';
@@ -531,7 +532,7 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     } catch (error) {
       // Best-effort, but never silent: the failure is logged for ops and the
       // `addressSaved` flag tells the client the opt-in did not take effect.
-      console.error('[checkout] failed to save address for user', user.id, error);
+      console.error('[checkout] failed to save address for user', user.id, formatSafeError(error));
     }
   }
 

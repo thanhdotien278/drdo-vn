@@ -38,7 +38,23 @@ export function createApp(): Express {
     }),
   );
   app.use(express.json());
-  if (env.nodeEnv !== 'test') {
+  if (env.nodeEnv === 'production') {
+    app.use(
+      morgan(
+        (tokens, req, res) =>
+          [
+            tokens.method(req, res),
+            req.path,
+            tokens.status(req, res),
+            tokens.res(req, res, 'content-length') ?? '-',
+            '-',
+            tokens['response-time'](req, res),
+            'ms',
+          ].join(' '),
+        { skip: (req) => req.path === '/health' },
+      ),
+    );
+  } else if (env.nodeEnv !== 'test') {
     app.use(morgan('dev'));
   }
 

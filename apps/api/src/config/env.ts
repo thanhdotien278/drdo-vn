@@ -2,23 +2,39 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+export const DEV_DEFAULT_JWT_SECRET = 'drdo-dev-secret-change-me';
+
 function positiveNumber(raw: string | undefined, fallback: number): number {
   if (!raw || raw.trim() === '') return fallback;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+export function resolveJwtSecret(nodeEnv: string, rawSecret: string | undefined): string {
+  const trimmed = rawSecret?.trim() ?? '';
+  if (nodeEnv === 'production') {
+    if (!trimmed || trimmed === DEV_DEFAULT_JWT_SECRET || trimmed.length < 32) {
+      throw new Error(
+        '[env] JWT_SECRET must be set to a strong secret (>= 32 chars, not the dev default) when NODE_ENV=production',
+      );
+    }
+    return trimmed;
+  }
+  return trimmed || DEV_DEFAULT_JWT_SECRET;
+}
+
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+
 export const env = {
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
   port: positiveNumber(process.env.PORT, 4005),
   mongoUri: process.env.MONGODB_URI ?? 'mongodb://127.0.0.1:27017/drdo',
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
-  // Dev-only fallback keeps `cp .env.example .env` runnable; production must set JWT_SECRET.
-  jwtSecret: process.env.JWT_SECRET ?? 'drdo-dev-secret-change-me',
+  jwtSecret: resolveJwtSecret(nodeEnv, process.env.JWT_SECRET),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '15m',
   refreshTokenTtlDays: positiveNumber(process.env.REFRESH_TOKEN_TTL_DAYS, 30),
   passwordResetTtlMinutes: positiveNumber(process.env.PASSWORD_RESET_TTL_MINUTES, 20),
-  cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
+  cookieSecure: process.env.COOKIE_SECURE === 'true' || nodeEnv === 'production',
   appUrl: process.env.APP_URL ?? 'http://localhost:5173',
   resendApiKey: process.env.RESEND_API_KEY ?? '',
   mailFrom: process.env.MAIL_FROM ?? 'DrDo.vn <no-reply@drdo.vn>',

@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { ApiError } from './apiError.js';
+import { redactSensitiveText } from './logSanitizer.js';
 
 export interface EmailMessage {
   to: string;
@@ -69,7 +70,7 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    console.error(`[mailer] Resend delivery failed (${response.status}): ${body}`);
+    console.error(`[mailer] Resend delivery failed (${response.status}): ${redactSensitiveText(body)}`);
     throw new ApiError(
       503,
       'EMAIL_SERVICE_UNAVAILABLE',
