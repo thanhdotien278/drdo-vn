@@ -165,3 +165,138 @@ test('GET and PATCH /api/admin/settings enforce admin RBAC, validate input, and 
   const log = await AuditLogModel.findOne({ action: 'settings.update' }).lean();
   assert.ok(log, 'AuditLog entry should be written for settings.update');
 });
+
+test('Story 4.4: Admin configures Telegram Bot & order email with masking, RBAC, public safety, and redacted AuditLog', async () => {
+  const rawToken = '987654321:ABC-SECRET-TOKEN-XYZ9';
+
+  // Employee & customer cannot read or update admin settings
+  assert.equal((await api('GET', '/api/admin/settings', { token: employeeToken })).status, 403);
+  assert.equal((await api('GET', '/api/admin/settings', { token: customerToken })).status, 403);
+  assert.equal(
+    (
+      await api('PUT', '/api/admin/settings', {
+        token: employeeToken,
+        body: { telegram: { enabled: true, chatId: '-100111' } },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await api('PUT', '/api/admin/settings', {
+        token: customerToken,
+        body: { orderEmail: { enabled: false } },
+      })
+    ).status,
+    403,
+  );
+
+  // Admin updates Telegram Bot + Order Email via PUT
+  const saved = await api('PUT', '/api/admin/settings', {
+    token: adminToken,
+    body: {
+      telegram: {
+        enabled: true,
+        botToken: rawToken,
+        chatId: '-100999888777',
+      },
+      orderEmail: {
+        enabled: true,
+        fromName: 'DrDo Skincare',
+        fromEmail: 'orders@drdo.vn',
+      },
+    },
+  });
+  assert.equal(saved.status, 200);
+  const savedText = JSON.stringify(saved.body);
+  assert.equal(savedText.includes(rawToken), false, 'API response must never return raw botToken');
+
+  const savedData = saved.body.data as {
+    telegram: {
+      enabled: boolean;
+      chatId: string;
+      botTokenConfigured: boolean;
+      botTokenMasked: string;
+    };
+    orderEmail: {
+      enabled: boolean;
+      fromName: string;
+      fromEmail: string;
+    };
+  };
+  assert.equal(savedData.telegram.enabled, true);
+  assert.equal(savedData.telegram.chatId, '-100999888777');
+  assert.equal(savedData.telegram.botTokenConfigured, true);
+  assert.equal(savedData.telegram.botTokenMasked, '••••XYZ9');
+  assert.deepEqual(savedData.orderEmail, {
+    enabled: true,
+    fromName: 'DrDo Skincare',
+    fromEmail: 'orders@drdo.vn',
+  });
+
+  // Updating other fields without botToken keeps existing token in DB
+  const updatedOther = await api('PATCH', '/api/admin/settings', {
+    token: adminToken,
+    body: {
+      orderEmail: {
+        enabled: true,
+        fromName: 'DrDo Official',
+        fromEmail: 'orders@drdo.vn',
+      },
+    },
+  });
+  assert.equal(updatedOther.status, 200);
+  const updatedOtherData = updatedOther.body.data as typeof savedData;
+  assert.equal(updatedOtherData.telegram.botTokenConfigured, true);
+  assert.equal(updatedOtherData.telegram.botTokenMasked, '••••XYZ9');
+
+  // Public settings must NEVER expose telegram, botToken, chatId, or orderEmail
+  const pubRes = await api('GET', '/api/settings/public');
+  assert.equal(pubRes.status, 200);
+  const pubData = pubRes.body.data as Record<string, unknown>;
+  assert.equal('telegram' in pubData, false);
+  assert.equal('orderEmail' in pubData, false);
+  const pubText = JSON.stringify(pubData);
+  assert.equal(pubText.includes(rawToken), false);
+  assert.equal(pubText.includes('-100999888777'), false);
+
+  // AuditLog must redact raw botToken
+  const { AuditLogModel } = await import('../../models/AuditLog.js');
+  const latestLog = await AuditLogModel.findOne({ action: 'settings.update' })
+    .sort({ createdAt: -1 })
+    .lean();
+  assert.ok(latestLog);
+  const logSerialized = JSON.stringify(latestLog);
+  assert.equal(logSerialized.includes(rawToken), false, 'AuditLog must not store raw botToken');
+
+  // fromName without fromEmail preserves fallback email address from env.mailFrom
+  const nameOnlyRes = await api('PATCH', '/api/admin/settings', {
+    token: adminToken,
+    body: {
+      orderEmail: {
+        fromName: 'DrDo Custom Name',
+        fromEmail: '',
+      },
+    },
+  });
+  assert.equal(nameOnlyRes.status, 200);
+  const { getNotificationRuntimeConfig } = await import('./settings.service.js');
+  const runtimeCfg1 = await getNotificationRuntimeConfig();
+  assert.equal(runtimeCfg1.orderEmail.from, 'DrDo Custom Name <no-reply@drdo.vn>');
+
+  // clearBotToken removes token from DB and falls back to env
+  const clearedRes = await api('PATCH', '/api/admin/settings', {
+    token: adminToken,
+    body: {
+      telegram: {
+        clearBotToken: true,
+        chatId: '',
+      },
+    },
+  });
+  assert.equal(clearedRes.status, 200);
+  const clearedData = clearedRes.body.data as typeof savedData;
+  assert.equal(clearedData.telegram.botTokenConfigured, false);
+  assert.equal(clearedData.telegram.botTokenMasked, '');
+  assert.equal(clearedData.telegram.chatId, '');
+});

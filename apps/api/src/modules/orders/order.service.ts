@@ -45,6 +45,10 @@ import {
   type ResolvedCoupon,
 } from '../promotions/promotion.service.js';
 import { getShopSettings, type ShopSettingsDto } from '../settings/settings.service.js';
+import {
+  notifyCustomerOrderCancelled,
+  notifyNewOrder,
+} from '../notifications/orderNotification.service.js';
 import type { MembershipTierDocument } from '../../models/MembershipTier.js';
 
 /**
@@ -536,7 +540,9 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
 
   const orderItems = await OrderItemModel.find({ orderId: order!._id }).exec();
   const events = await OrderStatusEventModel.find({ orderId: order!._id }).sort({ createdAt: 1 }).exec();
-  return { ...toOrderDetailDto(order!, orderItems, events), addressSaved };
+  const detail = { ...toOrderDetailDto(order!, orderItems, events), addressSaved };
+  notifyNewOrder(detail);
+  return detail;
 }
 
 export interface OrderPreviewDto {
@@ -704,7 +710,6 @@ async function performSelfCancel(
   await releaseOrderReservation(order._id);
   await releaseCouponRedemption(order._id);
   // TODO(Story 5.4): refund redeemed loyalty points when pre-shipment order is cancelled.
-  // TODO(Story 4.4): dispatch async Telegram alert for customer self-cancellation.
 
   await OrderStatusEventModel.create({
     orderId: order._id,
@@ -727,7 +732,9 @@ async function performSelfCancel(
   });
 
   const updatedOrder = await OrderModel.findById(order._id).exec();
-  return loadOrderDetailDto(updatedOrder ?? order);
+  const dto = await loadOrderDetailDto(updatedOrder ?? order);
+  notifyCustomerOrderCancelled(dto, reason);
+  return dto;
 }
 
 /** Story 3.5 — order detail scoped to the owning customer (FR-06.8). */

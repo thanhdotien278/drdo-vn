@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { DEFAULT_SHIPPING_FEE_VND, SiteSettingModel } from '../../models/SiteSetting.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
@@ -16,6 +17,46 @@ export interface ShopSettingsDto {
   updatedAt: string | null;
 }
 
+export interface AdminShopSettingsDto extends ShopSettingsDto {
+  telegram: {
+    enabled: boolean;
+    chatId: string;
+    botTokenConfigured: boolean;
+    botTokenMasked: string;
+  };
+  orderEmail: {
+    enabled: boolean;
+    fromName: string;
+    fromEmail: string;
+  };
+}
+
+export interface NotificationRuntimeConfig {
+  vietqr: {
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+  };
+  telegram: {
+    enabled: boolean;
+    botToken: string;
+    chatId: string;
+  };
+  orderEmail: {
+    enabled: boolean;
+    fromName: string;
+    fromEmail: string;
+    from: string;
+  };
+}
+
+function maskSecret(secret: string | null | undefined): string {
+  const trimmed = (secret ?? '').trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 8) return '••••';
+  return `••••${trimmed.slice(-4)}`;
+}
+
 const updateSettingsSchema = z
   .object({
     vietqr: z
@@ -31,19 +72,61 @@ const updateSettingsSchema = z
         freeShippingThreshold: z.union([z.coerce.number().int().min(0).max(100_000_000), z.null()]).optional(),
       })
       .optional(),
+    telegram: z
+      .object({
+        enabled: z.boolean().optional(),
+        botToken: z.string().trim().max(256).optional(),
+        clearBotToken: z.boolean().optional(),
+        chatId: z.string().trim().max(120).optional(),
+      })
+      .optional(),
+    orderEmail: z
+      .object({
+        enabled: z.boolean().optional(),
+        fromName: z
+          .string()
+          .trim()
+          .max(120)
+          .refine((val) => !/[\r\n<>]/.test(val), {
+            message: 'Tên người gửi không được chứa ký tự xuống dòng hoặc < >',
+          })
+          .optional(),
+        fromEmail: z
+          .union([
+            z.literal(''),
+            z.string().trim().email('Email người gửi không hợp lệ').max(160),
+          ])
+          .optional(),
+      })
+      .optional(),
   })
-  .refine((data) => data.vietqr !== undefined || data.shipping !== undefined, {
-    message: 'Vui lòng cung cấp ít nhất một cấu hình cần cập nhật',
-  });
+  .refine(
+    (data) =>
+      data.vietqr !== undefined ||
+      data.shipping !== undefined ||
+      data.telegram !== undefined ||
+      data.orderEmail !== undefined,
+    {
+      message: 'Vui lòng cung cấp ít nhất một cấu hình cần cập nhật',
+    },
+  );
 
-function toSettingsDto(doc: {
+type SiteSettingLean = {
   vietqrBankCode?: string | null;
   vietqrAccountNumber?: string | null;
   vietqrAccountName?: string | null;
   defaultShippingFee?: number | null;
   freeShippingThreshold?: number | null;
+  telegramEnabled?: boolean | null;
+  telegramBotToken?: string | null;
+  telegramChatId?: string | null;
+  orderEmailEnabled?: boolean | null;
+  orderEmailFromName?: string | null;
+  orderEmailFromEmail?: string | null;
   updatedAt?: Date | null;
-} | null): ShopSettingsDto {
+} | null;
+
+function toSettingsDto(doc: SiteSettingLean): ShopSettingsDto {
   return {
     vietqr: {
       bankCode: doc?.vietqrBankCode ?? '',
@@ -64,18 +147,101 @@ function toSettingsDto(doc: {
   };
 }
 
+function toAdminSettingsDto(doc: SiteSettingLean): AdminShopSettingsDto {
+  const base = toSettingsDto(doc);
+  const token = (doc?.telegramBotToken ?? '').trim();
+  return {
+    ...base,
+    telegram: {
+      enabled: doc?.telegramEnabled ?? true,
+      chatId: doc?.telegramChatId ?? '',
+      botTokenConfigured: token.length > 0,
+      botTokenMasked: maskSecret(token),
+    },
+    orderEmail: {
+      enabled: doc?.orderEmailEnabled ?? true,
+      fromName: doc?.orderEmailFromName ?? '',
+      fromEmail: doc?.orderEmailFromEmail ?? '',
+    },
+  };
+}
+
+function toAuditValue(dto: AdminShopSettingsDto): Record<string, unknown> {
+  return {
+    vietqr: dto.vietqr,
+    shipping: dto.shipping,
+    telegram: {
+      enabled: dto.telegram.enabled,
+      chatId: dto.telegram.chatId,
+      botTokenConfigured: dto.telegram.botTokenConfigured,
+      botTokenMasked: dto.telegram.botTokenMasked,
+    },
+    orderEmail: dto.orderEmail,
+  };
+}
+
 export async function getShopSettings(): Promise<ShopSettingsDto> {
   const doc = await SiteSettingModel.findOne({ key: 'default' }).lean();
   return toSettingsDto(doc);
 }
 
+export async function getAdminShopSettings(): Promise<AdminShopSettingsDto> {
+  const doc = await SiteSettingModel.findOne({ key: 'default' }).lean();
+  return toAdminSettingsDto(doc);
+}
+
+function resolveFromHeader(fromName: string, fromEmail: string, fallbackMailFrom: string): string {
+  if (fromEmail) {
+    return fromName ? `${fromName} <${fromEmail}>` : fromEmail;
+  }
+  if (fromName) {
+    const match = fallbackMailFrom.match(/<([^>]+)>/);
+    const fallbackAddr = (match ? match[1] : fallbackMailFrom).trim();
+    if (fallbackAddr.includes('@')) {
+      return `${fromName} <${fallbackAddr}>`;
+    }
+  }
+  return fallbackMailFrom;
+}
+
+/**
+ * Internal server-only config resolver for notifications:
+ * prioritizes Admin Settings in MongoDB and falls back to env variables.
+ */
+export async function getNotificationRuntimeConfig(): Promise<NotificationRuntimeConfig> {
+  const doc = await SiteSettingModel.findOne({ key: 'default' }).lean();
+  const dbToken = (doc?.telegramBotToken ?? '').trim();
+  const dbChatId = (doc?.telegramChatId ?? '').trim();
+  const fromName = (doc?.orderEmailFromName ?? '').trim();
+  const fromEmail = (doc?.orderEmailFromEmail ?? '').trim();
+
+  return {
+    vietqr: {
+      bankCode: doc?.vietqrBankCode ?? '',
+      accountNumber: doc?.vietqrAccountNumber ?? '',
+      accountName: doc?.vietqrAccountName ?? '',
+    },
+    telegram: {
+      enabled: doc?.telegramEnabled ?? true,
+      botToken: dbToken || env.telegramBotToken.trim(),
+      chatId: dbChatId || env.telegramChatId.trim(),
+    },
+    orderEmail: {
+      enabled: doc?.orderEmailEnabled ?? true,
+      fromName,
+      fromEmail,
+      from: resolveFromHeader(fromName, fromEmail, env.mailFrom),
+    },
+  };
+}
+
 export async function updateShopSettings(
   body: unknown,
   actor: AuditActorInput,
-): Promise<ShopSettingsDto> {
+): Promise<AdminShopSettingsDto> {
   const data = parseInput(updateSettingsSchema, body, 'Cấu hình cửa hàng không hợp lệ');
   const existing = await SiteSettingModel.findOne({ key: 'default' }).lean();
-  const previous = toSettingsDto(existing);
+  const previous = toAdminSettingsDto(existing);
 
   const $set: Record<string, unknown> = {
     updatedBy: actor.userId ?? null,
@@ -96,6 +262,26 @@ export async function updateShopSettings(
   if (data.shipping?.freeShippingThreshold !== undefined) {
     $set.freeShippingThreshold = data.shipping.freeShippingThreshold;
   }
+  if (data.telegram?.enabled !== undefined) {
+    $set.telegramEnabled = data.telegram.enabled;
+  }
+  if (data.telegram?.chatId !== undefined) {
+    $set.telegramChatId = data.telegram.chatId;
+  }
+  if (data.telegram?.clearBotToken === true) {
+    $set.telegramBotToken = '';
+  } else if (data.telegram?.botToken !== undefined && data.telegram.botToken !== '') {
+    $set.telegramBotToken = data.telegram.botToken;
+  }
+  if (data.orderEmail?.enabled !== undefined) {
+    $set.orderEmailEnabled = data.orderEmail.enabled;
+  }
+  if (data.orderEmail?.fromName !== undefined) {
+    $set.orderEmailFromName = data.orderEmail.fromName;
+  }
+  if (data.orderEmail?.fromEmail !== undefined) {
+    $set.orderEmailFromEmail = data.orderEmail.fromEmail;
+  }
 
   const updated = await SiteSettingModel.findOneAndUpdate(
     { key: 'default' },
@@ -106,15 +292,15 @@ export async function updateShopSettings(
     { upsert: true, new: true },
   ).lean();
 
-  const next = toSettingsDto(updated);
+  const next = toAdminSettingsDto(updated);
 
   await recordAudit({
     actor,
     action: 'settings.update',
     entityType: 'site_setting',
     entityId: 'default',
-    previousValue: { vietqr: previous.vietqr, shipping: previous.shipping },
-    nextValue: { vietqr: next.vietqr, shipping: next.shipping },
+    previousValue: toAuditValue(previous),
+    nextValue: toAuditValue(next),
   });
 
   return next;

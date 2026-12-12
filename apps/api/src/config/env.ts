@@ -22,4 +22,6 @@ export const env = {
   appUrl: process.env.APP_URL ?? 'http://localhost:5173',
   resendApiKey: process.env.RESEND_API_KEY ?? '',
   mailFrom: process.env.MAIL_FROM ?? 'DrDo.vn <no-reply@drdo.vn>',
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
+  telegramChatId: process.env.TELEGRAM_CHAT_ID ?? '',
 } as const;

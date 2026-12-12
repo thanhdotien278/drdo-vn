@@ -60,7 +60,7 @@ export function AdminDashboardPage() {
           <div className="theme-summary-card__left">
             <h2 id="settings-heading">Cấu hình vận hành cửa hàng</h2>
             <p className="muted">
-              Thương hiệu: <strong>Botanical Editorial</strong> · Thiết lập tài khoản VietQR và chính sách phí vận chuyển.
+              Thương hiệu: <strong>Botanical Editorial</strong> · Thiết lập tài khoản VietQR, phí vận chuyển, Telegram Bot và Email xác nhận đơn.
             </p>
           </div>
           <Link className="button button--outline" to="/admin/settings">

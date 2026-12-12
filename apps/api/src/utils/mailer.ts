@@ -6,9 +6,15 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html?: string;
+  from?: string;
 }
 
 const sentEmails: EmailMessage[] = [];
+let testEmailError: Error | null = null;
+
+export function setEmailErrorForTest(error: Error | null): void {
+  testEmailError = error;
+}
 
 export function getSentEmails(): ReadonlyArray<EmailMessage> {
   return sentEmails;
@@ -29,12 +35,18 @@ export function assertEmailConfigured(): void {
 }
 
 export async function sendEmail(message: EmailMessage): Promise<void> {
+  if (env.nodeEnv === 'test' && testEmailError) {
+    throw testEmailError;
+  }
   if (!env.resendApiKey) {
     assertEmailConfigured();
     if (env.nodeEnv === 'test') {
-      sentEmails.push(message);
+      sentEmails.push({
+        ...message,
+        from: message.from?.trim() || env.mailFrom,
+      });
     } else {
-      console.info(`[mailer] (dev sink) to=${message.to} subject="${message.subject}"`);
+      console.info(`[mailer] (dev sink) from=${message.from?.trim() || env.mailFrom} to=${message.to} subject="${message.subject}"`);
     }
     return;
   }
@@ -46,12 +58,13 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: env.mailFrom,
+      from: message.from?.trim() || env.mailFrom,
       to: [message.to],
       subject: message.subject,
       text: message.text,
       ...(message.html ? { html: message.html } : {}),
     }),
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!response.ok) {
