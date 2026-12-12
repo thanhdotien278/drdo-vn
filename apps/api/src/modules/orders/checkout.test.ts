@@ -1024,3 +1024,98 @@ test('Story 3.3: POST /api/orders enforces rate limit (429 RATE_LIMITED)', async
     delete process.env.ENABLE_RATE_LIMIT_IN_TEST;
   }
 });
+
+test('Story 3.4: Customer order list sorts newest first and detail exposes carrier/tracking/variantLabel while hiding notesInternal', async () => {
+  const { UserModel } = await import('../../models/User.js');
+  const { OrderModel } = await import('../../models/Order.js');
+  const { ProductModel } = await import('../../models/Product.js');
+  const { hashPassword } = await import('../auth/password.js');
+
+  await UserModel.create({
+    email: 'customer34@test.dev',
+    passwordHash: await hashPassword(PASSWORD),
+    fullName: 'Khách Story 3.4',
+    phone: '0903434343',
+    roles: ['customer'],
+    status: 'active',
+  });
+  await UserModel.create({
+    email: 'other34@test.dev',
+    passwordHash: await hashPassword(PASSWORD),
+    fullName: 'Khách Khác 3.4',
+    phone: '0909999999',
+    roles: ['customer'],
+    status: 'active',
+  });
+
+  const token = await login('customer34@test.dev');
+  const otherToken = await login('other34@test.dev');
+
+  const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
+  assert.ok(multiProduct);
+  const variant = multiProduct.variants[0];
+
+  await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multiProduct._id), variantId: String(variant._id), qty: 1 },
+  });
+  const firstRes = await checkoutOrder(token, { paymentMethod: 'bank_transfer' });
+  assert.equal(firstRes.status, 201, JSON.stringify(firstRes.body));
+  const firstOrderNo = (firstRes.body.data as { orderNo: string }).orderNo;
+
+  await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multiProduct._id), variantId: String(variant._id), qty: 1 },
+  });
+  const secondRes = await checkoutOrder(token, { paymentMethod: 'cod' });
+  assert.equal(secondRes.status, 201, JSON.stringify(secondRes.body));
+  const secondOrderNo = (secondRes.body.data as { orderNo: string }).orderNo;
+
+  await OrderModel.updateOne(
+    { orderNo: firstOrderNo },
+    {
+      $set: {
+        carrierName: 'Giao Hàng Nhanh',
+        trackingCode: 'GHN34TEST',
+        notesInternal: 'Ghi chú nội bộ tuyệt mật',
+      },
+    },
+  ).exec();
+
+  const listRes = await api('GET', '/api/orders?page=1&limit=1', { token });
+  assert.equal(listRes.status, 200);
+  const listItems = listRes.body.data as Array<{ orderNo: string }>;
+  const meta = listRes.body.meta as { page: number; limit: number; total: number; totalPages: number };
+  assert.equal(listItems.length, 1);
+  assert.equal(listItems[0].orderNo, secondOrderNo, 'newest order must come first');
+  assert.equal(meta.total >= 2, true);
+  assert.equal(meta.totalPages >= 2, true);
+
+  const detailRes = await api('GET', `/api/orders/${firstOrderNo}`, { token });
+  assert.equal(detailRes.status, 200);
+  const detail = detailRes.body.data as {
+    orderNo: string;
+    carrierName: string;
+    trackingCode: string;
+    items: Array<{ variantLabel: string; sku: string }>;
+    totals: Record<string, unknown>;
+    timeline: Array<{ toStatus: string }>;
+    notesInternal?: unknown;
+  };
+  assert.equal(detail.orderNo, firstOrderNo);
+  assert.equal(detail.carrierName, 'Giao Hàng Nhanh');
+  assert.equal(detail.trackingCode, 'GHN34TEST');
+  assert.equal(detail.items[0].variantLabel, variant.label);
+  assert.equal(detail.items[0].sku, variant.sku);
+  assert.ok('grandTotal' in detail.totals);
+  assert.ok('subtotal' in detail.totals);
+  assert.ok('shippingFee' in detail.totals);
+  assert.equal(detail.timeline.length >= 1, true);
+  assert.equal('notesInternal' in detail, false, 'notesInternal must never leak to customer');
+
+  const otherDetailRes = await api('GET', `/api/orders/${firstOrderNo}`, { token: otherToken });
+  assert.equal(otherDetailRes.status, 404);
+
+  const unauthDetailRes = await api('GET', `/api/orders/${firstOrderNo}`);
+  assert.equal(unauthDetailRes.status, 401);
+});

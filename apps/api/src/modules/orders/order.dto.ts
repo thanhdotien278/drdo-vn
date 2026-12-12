@@ -62,6 +62,8 @@ export interface OrderDetailDto {
   createdAt: string;
   notesCustomer: string;
   membershipTierCode: string | null;
+  carrierName: string;
+  trackingCode: string;
   items: OrderItemDto[];
   totals: OrderTotals;
   shipping: OrderShippingDto;
@@ -145,6 +147,8 @@ export function toOrderDetailDto(
     createdAt: order.createdAt.toISOString(),
     notesCustomer: order.notesCustomer ?? '',
     membershipTierCode: order.membershipTierCode ?? null,
+    carrierName: order.carrierName ?? '',
+    trackingCode: order.trackingCode ?? '',
     items: items.map(toOrderItemDto),
     totals: {
       subtotal: order.totals.subtotal,

@@ -1,5 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { StateBlock } from '../components/StateBlock';
+import { VietQrPaymentBox } from '../components/VietQrPaymentBox';
 import type { OrderDetail } from '../types/commerce';
 import { formatVnd } from '../utils/format';
 import {
@@ -79,6 +80,21 @@ export function OrderLookupPage() {
                 <dt>Tạm tính</dt>
                 <dd>{formatVnd(totals.subtotal)}</dd>
               </div>
+              {totals.discountAmount > 0 ? (
+                <div className="summary-row">
+                  <dt>
+                    Giảm giá
+                    {totals.couponRef ? ` (${totals.couponRef.code})` : ''}
+                  </dt>
+                  <dd>-{formatVnd(totals.discountAmount)}</dd>
+                </div>
+              ) : null}
+              {totals.pointsDiscountAmount > 0 ? (
+                <div className="summary-row">
+                  <dt>Điểm thưởng ({totals.pointsRedeemed} điểm)</dt>
+                  <dd>-{formatVnd(totals.pointsDiscountAmount)}</dd>
+                </div>
+              ) : null}
               <div className="summary-row">
                 <dt>Phí vận chuyển</dt>
                 <dd>{totals.shippingFee === 0 ? 'Miễn phí' : formatVnd(totals.shippingFee)}</dd>
@@ -112,6 +128,13 @@ export function OrderLookupPage() {
             <p>{PAYMENT_METHOD_LABELS[order.paymentMethod]}</p>
             <p className="muted">{PAYMENT_STATUS_LABELS[order.paymentStatus]}</p>
           </section>
+
+          {order.paymentMethod === 'bank_transfer' &&
+          order.paymentStatus === 'unpaid' &&
+          order.orderStatus !== 'cancelled' &&
+          totals.grandTotal > 0 ? (
+            <VietQrPaymentBox orderNo={order.orderNo} amount={totals.grandTotal} />
+          ) : null}
 
           <p className="cart-empty__cta">
             <Link className="button button--primary button--full" to="/products">

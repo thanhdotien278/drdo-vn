@@ -2,8 +2,11 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { fetchOrder } from '../api/orders';
 import { ApiRequestError } from '../api/client';
 import { StateBlock } from '../components/StateBlock';
+import { VietQrPaymentBox } from '../components/VietQrPaymentBox';
+import { useToast } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
 import type { OrderDetail } from '../types/commerce';
+import { copyText } from '../utils/clipboard';
 import { formatVnd } from '../utils/format';
 import {
   formatDateTime,
@@ -15,6 +18,7 @@ import {
 export function OrderDetailPage() {
   const { orderNo = '' } = useParams();
   const location = useLocation();
+  const { showToast } = useToast();
   const order = useAsync<OrderDetail>(async () => (await fetchOrder(orderNo)).data, [orderNo]);
   // Set by checkout when the opt-in "save this address" write failed.
   const addressSaveFailed =
@@ -164,6 +168,46 @@ export function OrderDetailPage() {
             <p>{PAYMENT_METHOD_LABELS[data.paymentMethod]}</p>
             <p className="muted">{PAYMENT_STATUS_LABELS[data.paymentStatus]}</p>
           </section>
+
+          {data.paymentMethod === 'bank_transfer' &&
+          data.paymentStatus === 'unpaid' &&
+          data.orderStatus !== 'cancelled' &&
+          totals.grandTotal > 0 ? (
+            <VietQrPaymentBox orderNo={data.orderNo} amount={totals.grandTotal} />
+          ) : null}
+
+          {data.carrierName || data.trackingCode ? (
+            <section className="checkout-panel" aria-labelledby="tracking-heading">
+              <h2 id="tracking-heading">Vận đơn</h2>
+              {data.carrierName ? (
+                <p>
+                  Đơn vị vận chuyển: <strong>{data.carrierName}</strong>
+                </p>
+              ) : null}
+              {data.trackingCode ? (
+                <div className="vietqr-box__row">
+                  <div>
+                    <span className="muted">Mã vận đơn: </span>
+                    <strong>{data.trackingCode}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button--outline button--sm"
+                    onClick={async () => {
+                      const ok = await copyText(data.trackingCode);
+                      if (ok) {
+                        showToast('Đã sao chép mã vận đơn', 'success');
+                      } else {
+                        showToast('Không thể sao chép. Vui lòng sao chép thủ công.', 'error');
+                      }
+                    }}
+                  >
+                    Sao chép
+                  </button>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </aside>
       </div>
     </div>

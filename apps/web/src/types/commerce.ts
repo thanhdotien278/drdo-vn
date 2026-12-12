@@ -119,6 +119,8 @@ export interface OrderDetail {
   createdAt: string;
   notesCustomer: string;
   membershipTierCode?: string | null;
+  carrierName: string;
+  trackingCode: string;
   items: OrderItem[];
   totals: OrderTotals;
   shipping: OrderShipping;

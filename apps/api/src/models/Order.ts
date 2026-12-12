@@ -46,6 +46,8 @@ const orderSchema = new Schema(
     contactEmail: { type: String, default: '' },
     notesCustomer: { type: String, default: '' },
     notesInternal: { type: String, default: '' },
+    carrierName: { type: String, default: '' },
+    trackingCode: { type: String, default: '' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true },
