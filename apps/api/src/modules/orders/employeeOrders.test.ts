@@ -386,7 +386,7 @@ test('invalid transitions are rejected and never touch inventory', async () => {
 
 // ---------- Story 4.4: manual payment ----------
 
-test('employee marks unpaid -> paid (sets paidAt), paid -> unpaid (clears paidAt)', async () => {
+test('employee marks unpaid -> paid (sets paidAt) and is forbidden from paid -> unpaid', async () => {
   const order = await createOrder(1);
 
   const toPaid = await setPayment(order.orderNo, 'paid');
@@ -395,11 +395,18 @@ test('employee marks unpaid -> paid (sets paidAt), paid -> unpaid (clears paidAt
   assert.equal(paid.paymentStatus, 'paid');
   assert.notEqual(paid.paidAt, null);
 
+  const auditsBeforeRevert = await auditCount(order.id, 'order.payment_status_change');
+
   const toUnpaid = await setPayment(order.orderNo, 'unpaid');
-  assert.equal(toUnpaid.status, 200);
-  const unpaid = toUnpaid.body.data as { paymentStatus: string; paidAt: string | null };
-  assert.equal(unpaid.paymentStatus, 'unpaid');
-  assert.equal(unpaid.paidAt, null);
+  assert.equal(toUnpaid.status, 403, JSON.stringify(toUnpaid.body));
+  assert.equal(errorCode(toUnpaid.body), 'FORBIDDEN');
+
+  // Verify DB and AuditLog remain unchanged
+  const detail = await api('GET', `/api/employee/orders/${order.orderNo}`, { token: staffToken });
+  const detailData = detail.body.data as { paymentStatus: string; paidAt: string | null };
+  assert.equal(detailData.paymentStatus, 'paid');
+  assert.notEqual(detailData.paidAt, null);
+  assert.equal(await auditCount(order.id, 'order.payment_status_change'), auditsBeforeRevert);
 });
 
 test('setting payment to its current value is a no-op with no audit entry', async () => {

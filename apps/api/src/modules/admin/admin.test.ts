@@ -1032,7 +1032,7 @@ test('admin order cancellation releases the reservation; backward moves rejected
   assert.equal(doc!.inventoryState, 'released');
 });
 
-test('admin manual payment updates set/clear paidAt and are audited', async () => {
+test('admin manual payment updates set/clear paidAt, require reason on revert, and are audited', async () => {
   const order = await createOrderViaApi(1);
 
   const paid = await api('PATCH', `/api/admin/orders/${order.orderNo}/payment`, {
@@ -1044,11 +1044,17 @@ test('admin manual payment updates set/clear paidAt and are audited', async () =
   assert.equal(paidData.paymentStatus, 'paid');
   assert.notEqual(paidData.paidAt, null);
 
+  const missingReason = await api('PATCH', `/api/admin/orders/${order.orderNo}/payment`, {
+    token: adminToken,
+    body: { paymentStatus: 'unpaid', reason: '   ' },
+  });
+  assert.equal(missingReason.status, 400, JSON.stringify(missingReason.body));
+
   const unpaid = await api('PATCH', `/api/admin/orders/${order.orderNo}/payment`, {
     token: adminToken,
-    body: { paymentStatus: 'unpaid' },
+    body: { paymentStatus: 'unpaid', reason: 'Khách chuyển khoản nhầm số tiền' },
   });
-  assert.equal(unpaid.status, 200);
+  assert.equal(unpaid.status, 200, JSON.stringify(unpaid.body));
   const unpaidData = unpaid.body.data as { paymentStatus: string; paidAt: string | null };
   assert.equal(unpaidData.paymentStatus, 'unpaid');
   assert.equal(unpaidData.paidAt, null);
@@ -1057,7 +1063,102 @@ test('admin manual payment updates set/clear paidAt and are audited', async () =
   const paymentAudits = audits.filter((entry) => entry.action === 'order.payment_status_change');
   assert.equal(paymentAudits.length, 2);
   assert.equal(paymentAudits[0].actor.role, 'admin');
+  assert.equal(paymentAudits[0].note, 'Khách chuyển khoản nhầm số tiền');
+  assert.equal(
+    (paymentAudits[0].previousValue as { paymentStatus?: string }).paymentStatus,
+    'paid',
+  );
+  assert.notEqual((paymentAudits[0].previousValue as { paidAt?: unknown }).paidAt, null);
+  assert.equal(
+    (paymentAudits[0].nextValue as { paymentStatus?: string; paidAt?: unknown }).paymentStatus,
+    'unpaid',
+  );
+  assert.equal((paymentAudits[0].nextValue as { paidAt?: unknown }).paidAt, null);
   assert.equal(paymentAudits[1].note, 'Đã nhận chuyển khoản');
+});
+
+test('Story 4.3: dashboard lowStockVariants lists active low-stock variants and excludes inactive/deleted', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const multiVariant = await ProductModel.create({
+    name: 'Kem Dưỡng Đa Biến Thể',
+    slug: 'kem-duong-da-bien-the',
+    sku: 'KD-MULTI',
+    price: 300_000,
+    category: categoryId,
+    brand: brandId,
+    isActive: true,
+    isDeleted: false,
+    variants: [
+      {
+        sku: 'KD-30ML',
+        label: '30ml',
+        price: 300_000,
+        stockOnHand: 3,
+        stockReserved: 1,
+        lowStockThreshold: 5,
+        isActive: true,
+      },
+      {
+        sku: 'KD-50ML',
+        label: '50ml',
+        price: 450_000,
+        stockOnHand: 20,
+        stockReserved: 0,
+        lowStockThreshold: 5,
+        isActive: true,
+      },
+      {
+        sku: 'KD-15ML-OFF',
+        label: '15ml Ngừng bán',
+        price: 150_000,
+        stockOnHand: 1,
+        stockReserved: 0,
+        lowStockThreshold: 5,
+        isActive: false,
+      },
+    ],
+  });
+  const deletedProduct = await ProductModel.create({
+    name: 'Sản Phẩm Đã Xóa',
+    slug: 'san-pham-da-xoa-low-stock',
+    sku: 'DEL-LOW',
+    price: 200_000,
+    category: categoryId,
+    brand: brandId,
+    isActive: true,
+    isDeleted: true,
+    stockOnHand: 0,
+    lowStockThreshold: 5,
+  });
+
+  try {
+    const res = await api('GET', '/api/admin/dashboard', { token: adminToken });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const data = res.body.data as {
+      lowStockVariants: Array<{
+        productId: string;
+        productName: string;
+        variantLabel: string;
+        sku: string;
+        availableStock: number;
+        lowStockThreshold: number;
+      }>;
+    };
+
+    const skus = data.lowStockVariants.map((v) => v.sku);
+    assert.ok(skus.includes('KD-30ML'), 'active low-stock variant should be listed');
+    assert.ok(!skus.includes('KD-50ML'), 'healthy variant should not be listed');
+    assert.ok(!skus.includes('KD-15ML-OFF'), 'inactive variant should be excluded');
+    assert.ok(!skus.includes('DEL-LOW'), 'deleted product variant should be excluded');
+
+    const kd30 = data.lowStockVariants.find((v) => v.sku === 'KD-30ML');
+    assert.equal(kd30?.productName, 'Kem Dưỡng Đa Biến Thể');
+    assert.equal(kd30?.variantLabel, '30ml');
+    assert.equal(kd30?.availableStock, 2);
+    assert.equal(kd30?.lowStockThreshold, 5);
+  } finally {
+    await ProductModel.deleteMany({ _id: { $in: [multiVariant._id, deletedProduct._id] } }).exec();
+  }
 });
 
 // ---------- Audit log surface ----------

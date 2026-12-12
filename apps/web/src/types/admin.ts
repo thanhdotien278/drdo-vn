@@ -100,6 +100,17 @@ export interface AdminDashboard {
     availableStock: number;
     lowStockThreshold: number;
   }>;
+  lowStockVariants: Array<{
+    productId: string;
+    productName: string;
+    variantId: string;
+    variantLabel: string;
+    sku: string;
+    stockOnHand: number;
+    stockReserved: number;
+    availableStock: number;
+    lowStockThreshold: number;
+  }>;
 }
 
 export interface AdminAuditLog {

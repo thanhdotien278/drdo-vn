@@ -4,5 +4,5 @@ import { StaffOrderDetailPage } from '../../components/staff/StaffOrderDetailPag
 const api = staffOrdersApi('admin');
 
 export function AdminOrderDetailPage() {
-  return <StaffOrderDetailPage listPath="/admin/orders" api={api} />;
+  return <StaffOrderDetailPage listPath="/admin/orders" api={api} allowPaymentRevert />;
 }

@@ -308,6 +308,15 @@ export async function updateOrderPaymentStatus(
     return getOrderForStaff(orderNo);
   }
 
+  if (fromStatus === 'paid' && toStatus === 'unpaid') {
+    if (actor.role !== 'admin') {
+      throw ApiError.forbidden('Chỉ Admin mới có quyền đặt lại trạng thái chưa thanh toán');
+    }
+    if (!note.trim()) {
+      throw ApiError.badRequest('Vui lòng nhập lý do hoàn tác thanh toán');
+    }
+  }
+
   const paidAt = toStatus === 'paid' ? new Date() : null;
   const moved = await OrderModel.updateOne(
     { _id: order._id, paymentStatus: fromStatus },

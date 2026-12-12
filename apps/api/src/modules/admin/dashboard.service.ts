@@ -1,3 +1,4 @@
+import type { Types } from 'mongoose';
 import { ORDER_STATUSES, OrderModel, type OrderStatus } from '../../models/Order.js';
 import { ProductModel } from '../../models/Product.js';
 import type { AdminDashboardDto } from './admin.dto.js';
@@ -46,7 +47,7 @@ export async function getAdminDashboard(): Promise<AdminDashboardDto> {
   const todayStart = startOfDay(now);
   const weekStart = startOfWeek(now);
 
-  const [ordersToday, ordersThisWeek, revenueToday, revenueThisWeek, statusRows, lowStock] =
+  const [ordersToday, ordersThisWeek, revenueToday, revenueThisWeek, statusRows, lowStock, lowStockVariants] =
     await Promise.all([
       OrderModel.countDocuments({ createdAt: { $gte: todayStart } }).exec(),
       OrderModel.countDocuments({ createdAt: { $gte: weekStart } }).exec(),
@@ -63,6 +64,67 @@ export async function getAdminDashboard(): Promise<AdminDashboardDto> {
         .sort({ availableStock: 1, name: 1 })
         .limit(LOW_STOCK_LIMIT)
         .exec(),
+      ProductModel.aggregate<{
+        productId: Types.ObjectId;
+        productName: string;
+        variantId: Types.ObjectId;
+        variantLabel: string;
+        sku: string;
+        stockOnHand: number;
+        stockReserved: number;
+        availableStock: number;
+        lowStockThreshold: number;
+      }>([
+        { $match: { isActive: true, isDeleted: false } },
+        { $unwind: '$variants' },
+        {
+          $match: {
+            'variants.isActive': { $ne: false },
+            $expr: {
+              $lte: [
+                {
+                  $max: [
+                    0,
+                    {
+                      $subtract: [
+                        { $ifNull: ['$variants.stockOnHand', 0] },
+                        { $ifNull: ['$variants.stockReserved', 0] },
+                      ],
+                    },
+                  ],
+                },
+                { $ifNull: ['$variants.lowStockThreshold', 5] },
+              ],
+            },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            productId: '$_id',
+            productName: '$name',
+            variantId: '$variants._id',
+            variantLabel: '$variants.label',
+            sku: '$variants.sku',
+            stockOnHand: '$variants.stockOnHand',
+            stockReserved: '$variants.stockReserved',
+            availableStock: {
+              $max: [
+                0,
+                {
+                  $subtract: [
+                    { $ifNull: ['$variants.stockOnHand', 0] },
+                    { $ifNull: ['$variants.stockReserved', 0] },
+                  ],
+                },
+              ],
+            },
+            lowStockThreshold: { $ifNull: ['$variants.lowStockThreshold', 5] },
+          },
+        },
+        { $sort: { availableStock: 1, productName: 1, variantLabel: 1 } },
+        { $limit: LOW_STOCK_LIMIT },
+      ]).exec(),
     ]);
 
   const byStatus = Object.fromEntries(ORDER_STATUSES.map((status) => [status, 0])) as Record<
@@ -87,6 +149,17 @@ export async function getAdminDashboard(): Promise<AdminDashboardDto> {
       stockReserved: product.stockReserved,
       availableStock: Math.max(0, product.stockOnHand - product.stockReserved),
       lowStockThreshold: product.lowStockThreshold ?? 5,
+    })),
+    lowStockVariants: lowStockVariants.map((variant) => ({
+      productId: String(variant.productId),
+      productName: variant.productName,
+      variantId: String(variant.variantId),
+      variantLabel: variant.variantLabel,
+      sku: variant.sku,
+      stockOnHand: variant.stockOnHand,
+      stockReserved: variant.stockReserved,
+      availableStock: variant.availableStock,
+      lowStockThreshold: variant.lowStockThreshold,
     })),
   };
 }

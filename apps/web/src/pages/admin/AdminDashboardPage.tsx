@@ -93,6 +93,40 @@ export function AdminDashboardPage() {
         </table>
       </section>
 
+      <section className="checkout-panel" aria-labelledby="low-stock-variants-heading">
+        <h2 id="low-stock-variants-heading">Biến thể sắp hết hàng</h2>
+        {data.lowStockVariants.length === 0 ? (
+          <p className="muted">Không có biến thể nào dưới ngưỡng tồn kho.</p>
+        ) : (
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Sản phẩm</th>
+                <th>Biến thể</th>
+                <th>SKU</th>
+                <th>Tồn khả dụng</th>
+                <th>Ngưỡng</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.lowStockVariants.map((variant) => (
+                <tr key={variant.variantId}>
+                  <td>
+                    <Link to={`/admin/products/${variant.productId}/edit`}>
+                      {variant.productName}
+                    </Link>
+                  </td>
+                  <td>{variant.variantLabel}</td>
+                  <td>{variant.sku}</td>
+                  <td>{variant.availableStock}</td>
+                  <td>{variant.lowStockThreshold}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
       <section className="checkout-panel" aria-labelledby="low-stock-heading">
         <h2 id="low-stock-heading">Sản phẩm sắp hết hàng</h2>
         {data.lowStockProducts.length === 0 ? (

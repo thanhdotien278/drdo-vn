@@ -69,12 +69,22 @@ export function staffOrdersApi(area: StaffArea) {
     updatePayment(
       orderNo: string,
       paymentStatus: PaymentStatus,
-      note?: string,
+      noteOrOptions?: string | { note?: string; reason?: string },
     ): Promise<{ data: StaffOrderDetail }> {
+      const options =
+        typeof noteOrOptions === 'string' ? { note: noteOrOptions } : (noteOrOptions ?? {});
+      const note = options.note?.trim();
+      const reason = options.reason?.trim();
       return apiRequest<StaffOrderDetail>(
         'PATCH',
         `${base}/${encodeURIComponent(orderNo)}/payment`,
-        { body: { paymentStatus, ...(note ? { note } : {}) } },
+        {
+          body: {
+            paymentStatus,
+            ...(note ? { note } : {}),
+            ...(reason ? { reason } : {}),
+          },
+        },
       );
     },
   };

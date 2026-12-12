@@ -43,10 +43,15 @@ const INVENTORY_STATE_LABELS: Record<StaffOrderDetail['inventoryState'], string>
 interface StaffOrderDetailPageProps {
   listPath: string;
   api: ReturnType<typeof staffOrdersApi>;
+  allowPaymentRevert?: boolean;
 }
 
 /** Shared staff order detail — identical for `/employee/orders` and `/admin/orders`. */
-export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProps) {
+export function StaffOrderDetailPage({
+  listPath,
+  api,
+  allowPaymentRevert = false,
+}: StaffOrderDetailPageProps) {
   const { orderNo = '' } = useParams();
   const order = useAsync<StaffOrderDetail>(
     async () => (await api.fetchOrder(orderNo)).data,
@@ -54,6 +59,8 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
   );
   const [note, setNote] = useState('');
   const [shipDialogOpen, setShipDialogOpen] = useState(false);
+  const [revertDialogOpen, setRevertDialogOpen] = useState(false);
+  const [revertReason, setRevertReason] = useState('');
   const [carrierName, setCarrierName] = useState('');
   const [trackingCode, setTrackingCode] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -65,15 +72,23 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
     setShipDialogOpen(false);
   }
 
+  function closeRevertDialog() {
+    if (pendingAction) return;
+    setActionError(null);
+    setRevertDialogOpen(false);
+  }
+
   async function runAction(action: () => Promise<unknown>) {
     setActionError(null);
     setPendingAction(true);
     try {
       await action();
       setNote('');
+      setRevertReason('');
       setCarrierName('');
       setTrackingCode('');
       setShipDialogOpen(false);
+      setRevertDialogOpen(false);
       order.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
@@ -124,7 +139,6 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
   const data = order.data;
   const { shipping, totals, customer } = data;
   const actions = NEXT_ACTIONS[data.orderStatus];
-  const nextPayment = data.paymentStatus === 'unpaid' ? 'paid' : 'unpaid';
 
   return (
     <div className="page-container page order-detail">
@@ -247,7 +261,7 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
                 placeholder="Ví dụ: đã gọi xác nhận với khách"
               />
             </div>
-            {actionError ? (
+            {!shipDialogOpen && !revertDialogOpen && actionError ? (
               <p className="error-text" role="alert">
                 {actionError}
               </p>
@@ -323,23 +337,32 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
               <p className="muted">Thanh toán lúc {formatDateTime(data.paidAt)}</p>
             ) : null}
             <p className="muted">Tồn kho: {INVENTORY_STATE_LABELS[data.inventoryState]}</p>
-            <button
-              type="button"
-              className="button button--outline"
-              disabled={pendingAction}
-              onClick={() => {
-                const label =
-                  nextPayment === 'paid'
-                    ? 'Xác nhận đã nhận thanh toán cho đơn này?'
-                    : 'Hoàn tác trạng thái thanh toán về chưa thanh toán?';
-                if (!window.confirm(label)) return;
-                void runAction(() =>
-                  api.updatePayment(data.orderNo, nextPayment, note.trim()),
-                );
-              }}
-            >
-              {nextPayment === 'paid' ? 'Xác nhận đã thanh toán' : 'Đặt lại chưa thanh toán'}
-            </button>
+            {data.paymentStatus === 'unpaid' ? (
+              <button
+                type="button"
+                className="button button--outline"
+                disabled={pendingAction}
+                onClick={() => {
+                  if (!window.confirm('Xác nhận đã nhận thanh toán cho đơn này?')) return;
+                  void runAction(() => api.updatePayment(data.orderNo, 'paid', note.trim()));
+                }}
+              >
+                Xác nhận đã thanh toán
+              </button>
+            ) : allowPaymentRevert ? (
+              <button
+                type="button"
+                className="button button--outline"
+                disabled={pendingAction}
+                onClick={() => {
+                  setActionError(null);
+                  setRevertReason(note.trim());
+                  setRevertDialogOpen(true);
+                }}
+              >
+                Đặt lại chưa thanh toán
+              </button>
+            ) : null}
           </section>
         </aside>
       </div>
@@ -403,6 +426,65 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
               maxLength={120}
               onChange={(event) => setTrackingCode(event.target.value)}
               placeholder="Ví dụ: GHN-123456789"
+            />
+          </div>
+          {actionError ? (
+            <p className="error-text" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+        </form>
+      </Dialog>
+      <Dialog
+        open={revertDialogOpen}
+        onClose={closeRevertDialog}
+        title="Hoàn tác trạng thái thanh toán"
+        description={`Đặt lại đơn ${data.orderNo} về trạng thái chưa thanh toán.`}
+        footer={
+          <>
+            <button
+              type="button"
+              className="button button--outline"
+              disabled={pendingAction}
+              onClick={closeRevertDialog}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="revert-payment-form"
+              className="button button--danger"
+              disabled={pendingAction}
+            >
+              {pendingAction ? 'Đang xử lý…' : 'Xác nhận hoàn tác'}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="revert-payment-form"
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmedReason = revertReason.trim();
+            if (!trimmedReason) {
+              setActionError('Vui lòng nhập lý do hoàn tác thanh toán');
+              return;
+            }
+            void runAction(() =>
+              api.updatePayment(data.orderNo, 'unpaid', { reason: trimmedReason }),
+            );
+          }}
+        >
+          <div className="form-field">
+            <label htmlFor="revert-payment-reason">Lý do hoàn tác (bắt buộc)</label>
+            <input
+              id="revert-payment-reason"
+              type="text"
+              value={revertReason}
+              maxLength={500}
+              onChange={(event) => setRevertReason(event.target.value)}
+              placeholder="Ví dụ: Khách chuyển khoản nhầm số tiền"
             />
           </div>
           {actionError ? (
