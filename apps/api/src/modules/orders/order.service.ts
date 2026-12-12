@@ -11,7 +11,7 @@ import {
 import { OrderStatusEventModel } from '../../models/OrderStatusEvent.js';
 import { CouponRedemptionModel } from '../../models/CouponRedemption.js';
 import { LoyaltyLedgerEntryModel } from '../../models/LoyaltyLedgerEntry.js';
-import { ProductModel, primaryImage, type ProductDocument } from '../../models/Product.js';
+import { ProductModel, primaryImage, type ProductDocument, type ProductVariant } from '../../models/Product.js';
 import type { UserDto } from '../auth/auth.dto.js';
 import { ApiError } from '../../utils/apiError.js';
 import { buildPageMeta, paginationQuerySchema, skipForPage } from '../../utils/pagination.js';
@@ -40,6 +40,8 @@ import {
   validateRedemption,
 } from '../loyalty/loyalty.service.js';
 import { resolveCoupon, type ResolvedCoupon } from '../promotions/promotion.service.js';
+import { getShopSettings, type ShopSettingsDto } from '../settings/settings.service.js';
+import type { MembershipTierDocument } from '../../models/MembershipTier.js';
 
 /**
  * Flat shipping fee lives in `orderTotals.ts` with the other money constants;
@@ -57,20 +59,33 @@ const shippingFieldsSchema = z.object({
   province: z.string().trim().min(1, 'Vui lòng nhập tỉnh/thành phố').max(120),
 });
 
+const orderItemInputSchema = z.object({
+  productId: z.string().trim().min(1, 'Thiếu mã sản phẩm'),
+  variantId: z.string().trim().min(1, 'Mã phân loại sản phẩm không hợp lệ').optional(),
+  qty: z.coerce.number().int().min(1, 'Số lượng tối thiểu là 1').max(999, 'Số lượng tối đa là 999'),
+});
+
 const checkoutSchema = z.object({
-  paymentMethod: z.enum(PAYMENT_METHODS),
+  paymentMethod: z.enum(PAYMENT_METHODS, {
+    errorMap: () => ({ message: 'Phương thức thanh toán không hợp lệ' }),
+  }),
   addressId: z.string().trim().min(1).optional(),
   shipping: shippingFieldsSchema.optional(),
-  contactEmail: z.string().trim().toLowerCase().email('Email không hợp lệ').max(254).optional(),
+  contactEmail: z.preprocess(
+    (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+    z.string().trim().toLowerCase().email('Email không hợp lệ').max(254).optional(),
+  ),
   notesCustomer: z.string().trim().max(500).optional().default(''),
   pointsToRedeem: z.number().int().min(0).optional().default(0),
   couponCode: z.string().trim().max(50).optional(),
   saveAddress: z.boolean().optional().default(false),
+  items: z.array(orderItemInputSchema).min(1, 'Giỏ hàng đang trống').optional(),
 });
 
 const previewSchema = z.object({
   pointsToRedeem: z.number().int().min(0).optional().default(0),
   couponCode: z.string().trim().max(50).optional(),
+  items: z.array(orderItemInputSchema).min(1, 'Giỏ hàng đang trống').optional(),
 });
 
 const orderListQuerySchema = paginationQuerySchema;
@@ -88,7 +103,9 @@ interface ShippingSnapshot {
 
 interface OrderLine {
   productId: Types.ObjectId;
+  variantId: Types.ObjectId | null;
   nameSnapshot: string;
+  variantLabelSnapshot: string;
   skuSnapshot: string;
   imageUrlSnapshot: string;
   unitPrice: number;
@@ -97,9 +114,22 @@ interface OrderLine {
 }
 
 async function resolveShipping(
-  user: UserDto,
+  user: UserDto | null,
   data: z.infer<typeof checkoutSchema>,
 ): Promise<ShippingSnapshot> {
+  if (!user) {
+    if (data.addressId) {
+      throw ApiError.badRequest('Khách vãng lai không thể sử dụng sổ địa chỉ');
+    }
+    if (data.saveAddress) {
+      throw ApiError.badRequest('Khách vãng lai không thể lưu địa chỉ');
+    }
+    if (!data.shipping) {
+      throw new ApiError(400, 'SHIPPING_REQUIRED', 'Vui lòng nhập đầy đủ thông tin giao hàng');
+    }
+    return { ...data.shipping, contactEmail: data.contactEmail ?? '' };
+  }
+
   const contactEmail = data.contactEmail ?? user.email;
 
   if (data.addressId) {
@@ -130,18 +160,76 @@ async function resolveShipping(
   return { ...data.shipping, contactEmail };
 }
 
+function resolveLineVariant(
+  product: ProductDocument,
+  variantId?: Types.ObjectId | string | null,
+): ProductVariant {
+  if (variantId) {
+    const targetId = String(variantId);
+    const found = product.variants.find((v) => String(v._id) === targetId);
+    if (!found || found.isActive === false) {
+      throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Phân loại sản phẩm không còn kinh doanh', {
+        productId: String(product._id),
+        variantId: targetId,
+      });
+    }
+    return found;
+  }
+
+  const activeVariants = product.variants.filter((v) => v.isActive !== false);
+  const inStock = activeVariants.find(
+    (v) => Math.max(0, (v.stockOnHand ?? 0) - (v.stockReserved ?? 0)) > 0,
+  );
+  const fallback = inStock ?? activeVariants[0];
+  if (!fallback) {
+    throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Một số sản phẩm không còn kinh doanh', {
+      productId: String(product._id),
+    });
+  }
+  return fallback;
+}
+
+function mergeRequestedItems(
+  items: Array<{ productId: Types.ObjectId | string; variantId?: Types.ObjectId | string | null; qty: number }>,
+): Array<{ productId: Types.ObjectId; variantId: Types.ObjectId | null; qty: number }> {
+  const merged = new Map<string, { productId: Types.ObjectId; variantId: Types.ObjectId | null; qty: number }>();
+  for (const item of items) {
+    const pid = String(item.productId);
+    if (!Types.ObjectId.isValid(pid)) {
+      throw ApiError.badRequest('Mã sản phẩm không hợp lệ');
+    }
+    const vid = item.variantId ? String(item.variantId) : null;
+    if (vid && !Types.ObjectId.isValid(vid)) {
+      throw ApiError.badRequest('Mã phân loại sản phẩm không hợp lệ');
+    }
+    const key = `${pid}:${vid ?? ''}`;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.qty += item.qty;
+    } else {
+      merged.set(key, {
+        productId: new Types.ObjectId(pid),
+        variantId: vid ? new Types.ObjectId(vid) : null,
+        qty: item.qty,
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
 /**
- * Validates the cart against live product state and returns the order lines.
- * Prices always come from the product document — client-supplied prices or
- * totals are ignored entirely (FR-06, Story 3.2).
+ * Validates the cart/items against live product/variant state and returns order lines.
+ * Prices always come from the variant/product document — client-supplied prices or
+ * totals are ignored entirely (FR-06, Story 3.3).
  */
 async function buildOrderLines(
-  items: Array<{ productId: Types.ObjectId; qty: number }>,
+  rawItems: Array<{ productId: Types.ObjectId | string; variantId?: Types.ObjectId | string | null; qty: number }>,
 ): Promise<{ lines: OrderLine[]; products: Map<string, ProductDocument> }> {
+  const items = mergeRequestedItems(rawItems);
   const products = await ProductModel.find({ _id: { $in: items.map((item) => item.productId) } }).exec();
   const productById = new Map(products.map((product) => [String(product._id), product]));
 
-  const lines: OrderLine[] = [];
+  const lineByKey = new Map<string, { product: ProductDocument; variant: ProductVariant; qty: number }>();
   for (const item of items) {
     const product = productById.get(String(item.productId));
     if (!product || !product.isActive || product.isDeleted) {
@@ -149,44 +237,62 @@ async function buildOrderLines(
         productId: String(item.productId),
       });
     }
-    const availableStock = Math.max(0, product.stockOnHand - product.stockReserved);
-    if (item.qty > availableStock) {
+
+    const variant = resolveLineVariant(product, item.variantId);
+    const key = `${String(product._id)}:${String(variant._id)}`;
+    const existing = lineByKey.get(key);
+    if (existing) {
+      existing.qty += item.qty;
+    } else {
+      lineByKey.set(key, { product, variant, qty: item.qty });
+    }
+  }
+
+  const lines: OrderLine[] = [];
+  for (const { product, variant, qty } of lineByKey.values()) {
+    const availableStock = Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0));
+    if (qty > availableStock) {
       throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
         productId: String(product._id),
+        variantId: String(variant._id),
         name: product.name,
         availableStock,
       });
     }
-    const unitPrice = product.effectivePrice ?? product.price;
+
+    const unitPrice = variant.effectivePrice ?? variant.price;
     lines.push({
       productId: product._id,
+      variantId: variant._id ?? null,
       nameSnapshot: product.name,
-      skuSnapshot: product.sku,
-      imageUrlSnapshot: primaryImage(product)?.url ?? '',
+      variantLabelSnapshot: variant.label,
+      skuSnapshot: variant.sku,
+      imageUrlSnapshot: (variant.imageUrl && variant.imageUrl.trim()) || primaryImage(product)?.url || '',
       unitPrice,
-      qty: item.qty,
-      lineTotal: unitPrice * item.qty,
+      qty,
+      lineTotal: unitPrice * qty,
     });
   }
   return { lines, products: productById };
 }
 
-/** Story 3.6 — reserve each line atomically; on any failure release the rest. */
+/** Story 3.3/3.6 — reserve each variant line atomically; on any failure release the rest. */
 async function reserveOrderStock(lines: OrderLine[]): Promise<void> {
   const reserved: OrderLine[] = [];
   try {
     for (const line of lines) {
-      const ok = await reserveStock(line.productId, line.qty);
+      const ok = await reserveStock(line.productId, line.qty, line.variantId);
       if (!ok) {
         throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
           productId: String(line.productId),
+          variantId: line.variantId ? String(line.variantId) : null,
         });
       }
       reserved.push(line);
     }
   } catch (error) {
     for (const line of reserved) {
-      await releaseStock(line.productId, line.qty).catch(() => undefined);
+      await releaseStock(line.productId, line.qty, line.variantId).catch(() => undefined);
     }
     throw error;
   }
@@ -221,8 +327,23 @@ async function undoOrderWrites(orderId: Types.ObjectId | undefined, lines: Order
     await OrderModel.deleteOne({ _id: orderId }).catch(() => undefined);
   }
   for (const line of lines) {
-    await releaseStock(line.productId, line.qty).catch(() => undefined);
+    await releaseStock(line.productId, line.qty, line.variantId).catch(() => undefined);
   }
+}
+
+function computeShippingFee(
+  discountedSubtotal: number,
+  settings: ShopSettingsDto,
+  tier: MembershipTierDocument | null,
+): number {
+  const siteThreshold = settings.shipping.freeShippingThreshold;
+  if (siteThreshold !== null && discountedSubtotal >= siteThreshold) {
+    return 0;
+  }
+  if (tier) {
+    return shippingFeeForTier(tier, discountedSubtotal, settings.shipping.defaultFee);
+  }
+  return settings.shipping.defaultFee;
 }
 
 /**
@@ -235,40 +356,71 @@ async function undoOrderWrites(orderId: Types.ObjectId | undefined, lines: Order
  * reservation released — so a failure can never leave an order without
  * reservation, a reservation without an order, or a half-cleared cart.
  */
-export async function checkout(user: UserDto, input: unknown): Promise<OrderDetailDto> {
+export async function checkout(user: UserDto | null, input: unknown): Promise<OrderDetailDto> {
   const data = parseInput(checkoutSchema, input);
   const shipping = await resolveShipping(user, data);
 
-  const { cart, items } = await loadCartItems(user.id);
-  if (items.length === 0) {
+  if (!user && data.pointsToRedeem > 0) {
+    throw ApiError.badRequest('Khách vãng lai không thể đổi điểm thưởng');
+  }
+  if (!user && data.couponCode) {
+    throw ApiError.badRequest('Vui lòng đăng nhập để sử dụng mã giảm giá');
+  }
+
+  let cartId: Types.ObjectId | null = null;
+  let rawItems: Array<{
+    productId: Types.ObjectId | string;
+    variantId?: Types.ObjectId | string | null;
+    qty: number;
+  }>;
+
+  if (user) {
+    const loaded = await loadCartItems(user.id);
+    cartId = loaded.cart._id;
+    rawItems = loaded.items;
+  } else {
+    rawItems = data.items ?? [];
+  }
+
+  if (rawItems.length === 0) {
     throw new ApiError(400, 'CART_EMPTY', 'Giỏ hàng đang trống');
   }
 
-  const { lines, products } = await buildOrderLines(items);
+  const { lines, products } = await buildOrderLines(rawItems);
 
   // Epic 8/9 — coupon and loyalty resolve BEFORE stock is reserved so a
   // rejected coupon/redemption never leaks reservations. Totals ordering
-  // (Epic 8 contract): subtotal → coupon discountAmount → tier free
+  // (Epic 8 contract): subtotal → coupon discountAmount → site/tier free
   // shipping on (subtotal − discountAmount) → points redemption (cap still
   // on the full subtotal).
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
-  const loyaltyAccount = await getOrCreateAccount(user.id);
-  const applied = data.couponCode
-    ? await resolveCoupon({
-        code: data.couponCode,
-        userId: user.id,
-        lines,
-        products,
-        tierCode: loyaltyAccount.tierCode,
-      })
-    : null;
-  const discountAmount = applied?.discountAmount ?? 0;
-  const tier = await getActiveTierByCode(loyaltyAccount.tierCode);
-  if (data.pointsToRedeem > 0) {
-    const { balance } = await aggregatePoints(user.id);
-    validateRedemption(data.pointsToRedeem, subtotal, balance);
+  const settings = await getShopSettings();
+
+  let loyaltyTierCode: string | null = null;
+  let applied: ResolvedCoupon | null = null;
+  let tier: MembershipTierDocument | null = null;
+
+  if (user) {
+    const loyaltyAccount = await getOrCreateAccount(user.id);
+    loyaltyTierCode = loyaltyAccount.tierCode;
+    applied = data.couponCode
+      ? await resolveCoupon({
+          code: data.couponCode,
+          userId: user.id,
+          lines,
+          products,
+          tierCode: loyaltyAccount.tierCode,
+        })
+      : null;
+    tier = await getActiveTierByCode(loyaltyAccount.tierCode);
+    if (data.pointsToRedeem > 0) {
+      const { balance } = await aggregatePoints(user.id);
+      validateRedemption(data.pointsToRedeem, subtotal, balance);
+    }
   }
-  const shippingFee = shippingFeeForTier(tier, subtotal - discountAmount);
+
+  const discountAmount = applied?.discountAmount ?? 0;
+  const shippingFee = computeShippingFee(subtotal - discountAmount, settings, tier);
   const totals = computeOrderTotals({
     lineItems: lines,
     discountAmount,
@@ -283,14 +435,14 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
   try {
     order = await OrderModel.create({
       orderNo: await nextOrderNo(),
-      userId: user.id,
+      userId: user ? user.id : null,
       paymentMethod: data.paymentMethod,
       paymentStatus: 'unpaid',
       orderStatus: 'pending',
       paidAt: null,
       totals,
       inventoryState: 'reserved',
-      membershipTierCode: loyaltyAccount.tierCode,
+      membershipTierCode: loyaltyTierCode,
       shippingFullName: shipping.fullName,
       shippingPhone: shipping.phone,
       shippingLine1: shipping.line1,
@@ -300,7 +452,7 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
       shippingProvince: shipping.province,
       contactEmail: shipping.contactEmail,
       notesCustomer: data.notesCustomer,
-      createdBy: user.id,
+      createdBy: user ? user.id : null,
     });
 
     await OrderItemModel.insertMany(lines.map((line) => ({ orderId: order!._id, ...line })));
@@ -308,12 +460,12 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
       orderId: order!._id,
       fromStatus: null,
       toStatus: 'pending',
-      changedBy: user.id,
+      changedBy: user ? user.id : null,
       reason: 'Đặt hàng thành công',
     });
     // Epic 8 — redemption is deducted at order creation, inside the
     // compensate-on-failure block. Cancelled orders never refund points.
-    if (data.pointsToRedeem > 0) {
+    if (user && data.pointsToRedeem > 0) {
       await redeemPoints({
         userId: user.id,
         orderId: order!._id,
@@ -324,11 +476,13 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
     // Epic 9 — one `applied` redemption per order; the unique orderId index
     // makes a second coupon on the same order impossible, and
     // `undoOrderWrites` removes it if anything below fails.
-    if (applied) {
+    if (user && applied) {
       await writeCouponRedemption(applied, order!, user.id);
     }
     await recordAudit({
-      actor: { userId: user.id, role: 'customer', label: user.fullName },
+      actor: user
+        ? { userId: user.id, role: 'customer', label: user.fullName }
+        : { userId: null, role: 'guest', label: shipping.fullName },
       action: 'order.create',
       entityType: 'order',
       entityId: order!._id,
@@ -336,7 +490,9 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
     });
 
     // Story 3.4 — the cart clears only after the order exists (FR-06.7).
-    await CartItemModel.deleteMany({ cartId: cart._id }).exec();
+    if (cartId) {
+      await CartItemModel.deleteMany({ cartId }).exec();
+    }
   } catch (error) {
     await undoOrderWrites(order?._id, lines);
     throw error;
@@ -348,7 +504,7 @@ export async function checkout(user: UserDto, input: unknown): Promise<OrderDeta
   // explicit opt-in writes to the address book — order snapshots are never
   // copied into it.
   let addressSaved = false;
-  if (data.saveAddress && data.shipping) {
+  if (user && data.saveAddress && data.shipping) {
     try {
       await createAddress(user.id, data.shipping);
       addressSaved = true;
@@ -376,25 +532,54 @@ export interface OrderPreviewDto {
     freeShippingApplied: boolean;
     maxRedeemablePoints: number;
     pointsToRedeem: number;
-  };
+  } | null;
 }
 
 /**
  * `POST /orders/preview` — server-side totals for the checkout screen so the
- * client never computes money (FR-09.7a). Epic 8/9: accepts `pointsToRedeem`
- * and `couponCode`, applying the same strict rejection rules as checkout;
- * tier free shipping is evaluated on the discounted subtotal before
- * redemption.
+ * client never computes money (FR-09.7a). Supports both Guest (`items[]`) and
+ * Customer (persistent cart). Reads shipping fee & free-shipping threshold
+ * from `SiteSetting`.
  */
-export async function previewOrder(user: UserDto, input: unknown): Promise<OrderPreviewDto> {
+export async function previewOrder(user: UserDto | null, input: unknown): Promise<OrderPreviewDto> {
   const data = parseInput(previewSchema, input ?? {});
-  const { items } = await loadCartItems(user.id);
-  if (items.length === 0) {
+
+  if (!user && data.pointsToRedeem > 0) {
+    throw ApiError.badRequest('Khách vãng lai không thể đổi điểm thưởng');
+  }
+  if (!user && data.couponCode) {
+    throw ApiError.badRequest('Vui lòng đăng nhập để sử dụng mã giảm giá');
+  }
+
+  const rawItems: Array<{
+    productId: Types.ObjectId | string;
+    variantId?: Types.ObjectId | string | null;
+    qty: number;
+  }> = user ? (await loadCartItems(user.id)).items : (data.items ?? []);
+
+  if (rawItems.length === 0) {
     throw new ApiError(400, 'CART_EMPTY', 'Giỏ hàng đang trống');
   }
-  const { lines, products } = await buildOrderLines(items);
+  const { lines, products } = await buildOrderLines(rawItems);
 
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const settings = await getShopSettings();
+
+  if (!user) {
+    const shippingFee = computeShippingFee(subtotal, settings, null);
+    return {
+      itemCount: lines.reduce((sum, item) => sum + item.qty, 0),
+      totals: computeOrderTotals({
+        lineItems: lines,
+        discountAmount: 0,
+        couponRef: null,
+        shippingFee,
+        pointsRedeemed: 0,
+      }),
+      loyalty: null,
+    };
+  }
+
   const account = await getAccount(user.id);
   const tierCode = account?.tierCode ?? 'BRONZE';
   // Epic 9 — the same resolveCoupon validation as checkout, so the checkout
@@ -414,10 +599,10 @@ export async function previewOrder(user: UserDto, input: unknown): Promise<Order
   if (data.pointsToRedeem > 0) {
     validateRedemption(data.pointsToRedeem, subtotal, balance);
   }
-  const shippingFee = shippingFeeForTier(tier, subtotal - discountAmount);
+  const shippingFee = computeShippingFee(subtotal - discountAmount, settings, tier);
 
   return {
-    itemCount: items.reduce((sum, item) => sum + item.qty, 0),
+    itemCount: lines.reduce((sum, item) => sum + item.qty, 0),
     totals: computeOrderTotals({
       lineItems: lines,
       discountAmount,
@@ -430,8 +615,11 @@ export async function previewOrder(user: UserDto, input: unknown): Promise<Order
       tierCode,
       tierName: tier?.name ?? tierCode,
       earnMultiplier: tier?.earnMultiplier ?? 1,
-      freeShippingThreshold: tier?.freeShippingThreshold ?? null,
-      freeShippingApplied: shippingFee === 0 && tier?.freeShippingThreshold != null,
+      freeShippingThreshold: tier?.freeShippingThreshold ?? settings.shipping.freeShippingThreshold ?? null,
+      freeShippingApplied:
+        shippingFee === 0 &&
+        tier?.freeShippingThreshold != null &&
+        (tier.freeShippingThreshold === 0 || subtotal - discountAmount >= tier.freeShippingThreshold),
       maxRedeemablePoints: maxRedeemablePoints(balance, subtotal),
       pointsToRedeem: data.pointsToRedeem,
     },

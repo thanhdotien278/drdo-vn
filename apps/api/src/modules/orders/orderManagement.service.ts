@@ -99,7 +99,7 @@ export async function getOrderForStaff(orderNo: string): Promise<StaffOrderDetai
   const [items, events, customer] = await Promise.all([
     OrderItemModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
     OrderStatusEventModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
-    UserModel.findById(order.userId).exec(),
+    order.userId ? UserModel.findById(order.userId).exec() : Promise.resolve(null),
   ]);
   return toStaffOrderDetailDto(order, items, events, customer);
 }

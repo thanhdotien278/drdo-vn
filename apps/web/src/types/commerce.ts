@@ -42,7 +42,7 @@ export interface Address {
   isDefault: boolean;
 }
 
-export type PaymentMethod = 'cod' | 'bank_transfer' | 'momo_manual';
+export type PaymentMethod = 'cod' | 'bank_transfer';
 export type PaymentStatus = 'unpaid' | 'paid';
 export type OrderStatus = 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
 
@@ -69,7 +69,9 @@ export interface OrderTotals {
 export interface OrderItem {
   id: string;
   productId: string;
+  variantId?: string | null;
   name: string;
+  variantLabel?: string;
   sku: string;
   /** Image snapshot taken at order time; '' for orders placed before it existed. */
   imageUrl: string;
@@ -139,7 +141,7 @@ export interface OrderPreviewLoyalty {
 export interface OrderPreview {
   itemCount: number;
   totals: OrderTotals;
-  loyalty: OrderPreviewLoyalty;
+  loyalty: OrderPreviewLoyalty | null;
 }
 
 export type InventoryState = 'reserved' | 'deducted' | 'released';
@@ -161,9 +163,16 @@ export interface StaffOrderDetail extends OrderDetail {
   inventoryState: InventoryState;
 }
 
+export interface CheckoutItemInput {
+  productId: string;
+  variantId?: string;
+  qty: number;
+}
+
 export interface CheckoutInput {
   paymentMethod: PaymentMethod;
   addressId?: string;
+  items?: CheckoutItemInput[];
   shipping?: {
     fullName: string;
     phone: string;

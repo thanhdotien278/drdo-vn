@@ -11,6 +11,28 @@ function extractBearerToken(header: string | undefined): string | null {
   return token;
 }
 
+async function resolveAuthUser(token: string): Promise<UserDto> {
+  let payload: { sub: string };
+  try {
+    payload = verifyAccessToken(token);
+  } catch {
+    throw new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập không hợp lệ');
+  }
+
+  const user = await UserModel.findById(payload.sub).exec();
+  if (!user) {
+    throw new ApiError(401, 'USER_NOT_FOUND', 'Tài khoản không tồn tại');
+  }
+  if (user.status === 'blocked') {
+    throw new ApiError(401, 'ACCOUNT_BLOCKED', 'Tài khoản đã bị khóa');
+  }
+  if (user.status !== 'active') {
+    throw new ApiError(401, 'ACCOUNT_INACTIVE', 'Tài khoản chưa được kích hoạt');
+  }
+
+  return toUserDto(user);
+}
+
 /**
  * Requires a valid JWT and an active account. The user is reloaded on every
  * request so a blocked/inactive account loses API access immediately, not
@@ -22,26 +44,27 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     if (!token) {
       throw ApiError.unauthorized();
     }
+    req.authUser = await resolveAuthUser(token);
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
 
-    let payload: { sub: string };
-    try {
-      payload = verifyAccessToken(token);
-    } catch {
-      throw new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập không hợp lệ');
+/**
+ * Attaches `req.authUser` when a Bearer token is provided; lets anonymous
+ * callers through with `req.authUser = undefined`. Invalid or blocked tokens
+ * still fail with 401 so stale sessions are never silently treated as guest.
+ */
+export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const token = extractBearerToken(req.header('authorization'));
+    if (!token) {
+      req.authUser = undefined;
+      next();
+      return;
     }
-
-    const user = await UserModel.findById(payload.sub).exec();
-    if (!user) {
-      throw new ApiError(401, 'USER_NOT_FOUND', 'Tài khoản không tồn tại');
-    }
-    if (user.status === 'blocked') {
-      throw new ApiError(401, 'ACCOUNT_BLOCKED', 'Tài khoản đã bị khóa');
-    }
-    if (user.status !== 'active') {
-      throw new ApiError(401, 'ACCOUNT_INACTIVE', 'Tài khoản chưa được kích hoạt');
-    }
-
-    req.authUser = toUserDto(user);
+    req.authUser = await resolveAuthUser(token);
     next();
   } catch (error) {
     next(error);

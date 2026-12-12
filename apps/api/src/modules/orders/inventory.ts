@@ -12,8 +12,38 @@ import { ApiError } from '../../utils/apiError.js';
  * `$inc` updates bypass the model's `pre('validate')` sync.
  */
 
-/** Atomically reserves `qty` units; returns false when stock/active state fails. */
-export async function reserveStock(productId: Types.ObjectId | string, qty: number): Promise<boolean> {
+/** Atomically reserves `qty` units at variant level (with top-level fallback); returns false when stock/active state fails. */
+export async function reserveStock(
+  productId: Types.ObjectId | string,
+  qty: number,
+  variantId?: Types.ObjectId | string | null,
+): Promise<boolean> {
+  if (variantId) {
+    const result = await ProductModel.updateOne(
+      {
+        _id: productId,
+        isActive: true,
+        isDeleted: false,
+        variants: {
+          $elemMatch: {
+            _id: variantId,
+            isActive: { $ne: false },
+            availableStock: { $gte: qty },
+          },
+        },
+      },
+      {
+        $inc: {
+          'variants.$.stockReserved': qty,
+          'variants.$.availableStock': -qty,
+          stockReserved: qty,
+          availableStock: -qty,
+        },
+      },
+    ).exec();
+    return result.modifiedCount === 1;
+  }
+
   const result = await ProductModel.updateOne(
     {
       _id: productId,
@@ -27,7 +57,26 @@ export async function reserveStock(productId: Types.ObjectId | string, qty: numb
 }
 
 /** Releases a reservation made by `reserveStock` (compensation/cancellation). */
-export async function releaseStock(productId: Types.ObjectId | string, qty: number): Promise<void> {
+export async function releaseStock(
+  productId: Types.ObjectId | string,
+  qty: number,
+  variantId?: Types.ObjectId | string | null,
+): Promise<void> {
+  if (variantId) {
+    await ProductModel.updateOne(
+      { _id: productId, 'variants._id': variantId },
+      {
+        $inc: {
+          'variants.$.stockReserved': -qty,
+          'variants.$.availableStock': qty,
+          stockReserved: -qty,
+          availableStock: qty,
+        },
+      },
+    ).exec();
+    return;
+  }
+
   await ProductModel.updateOne(
     { _id: productId },
     { $inc: { stockReserved: -qty, availableStock: qty } },
@@ -51,7 +100,7 @@ export async function releaseOrderReservation(orderId: Types.ObjectId | string):
 
   const items = await OrderItemModel.find({ orderId }).exec();
   for (const item of items) {
-    await releaseStock(item.productId, item.qty);
+    await releaseStock(item.productId, item.qty, item.variantId ?? null);
   }
   return true;
 }
@@ -75,17 +124,39 @@ export async function consumeOrderReservation(orderId: Types.ObjectId | string):
 
   const items = await OrderItemModel.find({ orderId }).exec();
   for (const item of items) {
-    const deducted = await ProductModel.updateOne(
-      {
-        _id: item.productId,
-        stockOnHand: { $gte: item.qty },
-        stockReserved: { $gte: item.qty },
-      },
-      { $inc: { stockOnHand: -item.qty, stockReserved: -item.qty } },
-    ).exec();
+    const deducted = item.variantId
+      ? await ProductModel.updateOne(
+          {
+            _id: item.productId,
+            variants: {
+              $elemMatch: {
+                _id: item.variantId,
+                stockOnHand: { $gte: item.qty },
+                stockReserved: { $gte: item.qty },
+              },
+            },
+          },
+          {
+            $inc: {
+              'variants.$.stockOnHand': -item.qty,
+              'variants.$.stockReserved': -item.qty,
+              stockOnHand: -item.qty,
+              stockReserved: -item.qty,
+            },
+          },
+        ).exec()
+      : await ProductModel.updateOne(
+          {
+            _id: item.productId,
+            stockOnHand: { $gte: item.qty },
+            stockReserved: { $gte: item.qty },
+          },
+          { $inc: { stockOnHand: -item.qty, stockReserved: -item.qty } },
+        ).exec();
     if (deducted.modifiedCount !== 1) {
       throw new ApiError(409, 'INVENTORY_CONFLICT', 'Tồn kho không đủ để trừ khi giao hàng', {
         productId: String(item.productId),
+        variantId: item.variantId ? String(item.variantId) : null,
         orderId: String(orderId),
       });
     }

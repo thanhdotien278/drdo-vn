@@ -155,6 +155,10 @@ export function removeGuestItem(itemId: string): Cart {
   return toCart(entries);
 }
 
+export function clearGuestCart(): void {
+  window.localStorage.removeItem(STORAGE_KEY);
+}
+
 /**
  * Replays guest items into the signed-in customer's cart (the server
  * re-validates active/stock per item). Items rejected as invalid (400) are

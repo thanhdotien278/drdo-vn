@@ -61,13 +61,13 @@ const SEED_ORDERS: SeedOrder[] = [
   {
     orderNo: 'DRD-SEED-003',
     orderStatus: 'shipped',
-    paymentMethod: 'momo_manual',
+    paymentMethod: 'bank_transfer',
     inventoryState: 'deducted',
     itemSkus: [{ sku: 'TOR-NIA-030', qty: 2 }],
     shippingFee: 30000,
     statusTimeline: [
       { fromStatus: null, toStatus: 'pending', reason: 'Đặt hàng thành công' },
-      { fromStatus: 'pending', toStatus: 'processing', reason: 'Đã xác nhận thanh toán MoMo thủ công' },
+      { fromStatus: 'pending', toStatus: 'processing', reason: 'Đã xác nhận thanh toán chuyển khoản' },
       { fromStatus: 'processing', toStatus: 'shipped', reason: 'Đã bàn giao đơn vị vận chuyển' },
     ],
   },

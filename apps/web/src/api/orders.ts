@@ -1,9 +1,15 @@
-import type { CheckoutInput, OrderDetail, OrderListItem, OrderPreview } from '../types/commerce';
+import type {
+  CheckoutInput,
+  CheckoutItemInput,
+  OrderDetail,
+  OrderListItem,
+  OrderPreview,
+} from '../types/commerce';
 import type { PageMeta } from '../types/catalog';
 import { apiGet, apiRequest } from './client';
 
 export function previewOrder(
-  input: { pointsToRedeem?: number; couponCode?: string } = {},
+  input: { pointsToRedeem?: number; couponCode?: string; items?: CheckoutItemInput[] } = {},
 ): Promise<{ data: OrderPreview }> {
   return apiRequest<OrderPreview>('POST', '/orders/preview', { body: input });
 }

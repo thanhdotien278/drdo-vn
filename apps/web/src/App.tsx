@@ -32,6 +32,7 @@ import { LoginPage } from './pages/LoginPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { OrderDetailPage } from './pages/OrderDetailPage';
+import { OrderLookupPage } from './pages/OrderLookupPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProductListPage } from './pages/ProductListPage';
@@ -47,14 +48,8 @@ export function App() {
         <Route path="products" element={<ProductListPage />} />
         <Route path="products/:slug" element={<ProductDetailPage />} />
         <Route path="cart" element={<CartPage />} />
-        <Route
-          path="checkout"
-          element={
-            <RequireRole roles={['customer']}>
-              <CheckoutPage />
-            </RequireRole>
-          }
-        />
+        <Route path="checkout" element={<CheckoutPage />} />
+        <Route path="orders/lookup" element={<OrderLookupPage />} />
         <Route
           element={
             <RequireRole roles={['customer']}>

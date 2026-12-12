@@ -45,13 +45,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const refresh = useCallback(async () => {
+    if (!isCustomer) {
+      setCartState(guestCart());
+      return;
+    }
     try {
       const { data } = await fetchCart();
       setCartState(data);
     } catch {
       setCartState(null);
     }
-  }, []);
+  }, [isCustomer]);
 
   const mergeRef = useRef<Promise<void> | null>(null);
   const mergeGuestCart = useCallback((): Promise<void> => {

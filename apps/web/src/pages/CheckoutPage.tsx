@@ -6,12 +6,13 @@ import { ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { StateBlock } from '../components/StateBlock';
 import { useCart } from '../cart/CartContext';
+import { clearGuestCart } from '../cart/guestCart';
 import { useAsync } from '../hooks/useAsync';
 import type { Address, OrderPreview, PaymentMethod } from '../types/commerce';
 import { formatVnd } from '../utils/format';
 import { PAYMENT_METHOD_LABELS } from '../utils/labels';
 
-const PAYMENT_METHODS: PaymentMethod[] = ['cod', 'bank_transfer', 'momo_manual'];
+const PAYMENT_METHODS: PaymentMethod[] = ['cod', 'bank_transfer'];
 
 const EMPTY_SHIPPING = {
   fullName: '',
@@ -24,12 +25,51 @@ const EMPTY_SHIPPING = {
 };
 
 export function CheckoutPage() {
-  const { user } = useAuth();
-  const { cart, refresh } = useCart();
+  const { user, status: authStatus } = useAuth();
+  const { cart, status: cartStatus, refresh } = useCart();
   const navigate = useNavigate();
 
-  const addresses = useAsync<Address[]>(async () => (await fetchAddresses()).data, []);
-  const preview = useAsync<OrderPreview>(async () => (await previewOrder()).data, []);
+  const isCustomer = Boolean(user?.roles.includes('customer'));
+  const isStaffBlocked = Boolean(user && !isCustomer);
+  const isGuest = authStatus !== 'loading' && !user;
+
+  const guestItemsPayload = useMemo(
+    () =>
+      isGuest
+        ? (cart?.items ?? [])
+            .filter((item) => Boolean(item.product?.id))
+            .map((item) => ({
+              productId: item.product!.id,
+              variantId: item.variantId ?? item.product!.variantId,
+              qty: item.qty,
+            }))
+        : [],
+    [isGuest, cart?.items],
+  );
+
+  const addresses = useAsync<Address[]>(async () => {
+    if (!isCustomer) return [];
+    return (await fetchAddresses()).data;
+  }, [isCustomer]);
+
+  const previewKey = isGuest
+    ? `guest:${guestItemsPayload.map((i) => `${i.productId}:${i.variantId ?? ''}:${i.qty}`).join(',')}`
+    : isCustomer
+      ? `customer:${user?.id}`
+      : 'wait';
+
+  const preview = useAsync<OrderPreview | null>(async () => {
+    if (authStatus === 'loading' || cartStatus === 'loading' || isStaffBlocked) {
+      return null;
+    }
+    if (isGuest) {
+      if (guestItemsPayload.length === 0) {
+        return null;
+      }
+      return (await previewOrder({ items: guestItemsPayload })).data;
+    }
+    return (await previewOrder()).data;
+  }, [previewKey, authStatus, cartStatus, isStaffBlocked, isGuest]);
 
   // Epic 8 — loyalty points. `appliedPoints` is the last server-validated
   // amount; `previewOverride` holds the re-preview result after applying.
@@ -57,12 +97,16 @@ export function CheckoutPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loading =
-    addresses.status === 'loading' || preview.status === 'loading';
+    authStatus === 'loading' ||
+    cartStatus === 'loading' ||
+    addresses.status === 'loading' ||
+    preview.status === 'loading';
   const loadError = addresses.status === 'error' ? addresses.error : preview.error;
   const emptyCart =
-    preview.status === 'error' &&
-    preview.error instanceof ApiRequestError &&
-    preview.error.code === 'CART_EMPTY';
+    (isGuest && !loading && guestItemsPayload.length === 0) ||
+    (preview.status === 'error' &&
+      preview.error instanceof ApiRequestError &&
+      preview.error.code === 'CART_EMPTY');
 
   const effectiveAddressId = useMemo(() => {
     const list = addresses.data ?? [];
@@ -72,7 +116,8 @@ export function CheckoutPage() {
     return (list.find((address) => address.isDefault) ?? list[0])?.id ?? null;
   }, [addresses.data, selectedAddressId]);
 
-  const effectiveMode = addressMode === 'saved' && (addresses.data ?? []).length === 0 ? 'new' : addressMode;
+  const effectiveMode =
+    isGuest || (addressMode === 'saved' && (addresses.data ?? []).length === 0) ? 'new' : addressMode;
 
   async function applyPoints(points: number) {
     setPointsError(null);
@@ -83,7 +128,7 @@ export function CheckoutPage() {
         couponCode: appliedCoupon ?? undefined,
       });
       setPreviewOverride(data);
-      setAppliedPoints(data.loyalty.pointsToRedeem);
+      setAppliedPoints(data.loyalty?.pointsToRedeem ?? 0);
     } catch (err) {
       setPointsError(
         err instanceof ApiRequestError ? err.message : 'Không áp dụng được điểm. Vui lòng thử lại.',
@@ -139,22 +184,42 @@ export function CheckoutPage() {
     // the dirty input and let the server strictly validate it.
     const typed = pointsInput.trim() === '' ? null : Number(pointsInput.trim());
     const submittedPoints =
-      typed !== null && Number.isInteger(typed) && typed >= 0 ? typed : appliedPoints;
+      isCustomer && typed !== null && Number.isInteger(typed) && typed >= 0 ? typed : appliedPoints;
     // Same dirty-input rule as points: a typed-but-unapplied code is sent and
     // strictly validated by the server rather than silently dropped.
-    const submittedCoupon = couponInput.trim() !== '' ? couponInput.trim() : appliedCoupon;
+    const submittedCoupon =
+      isCustomer && couponInput.trim() !== '' ? couponInput.trim() : appliedCoupon;
     setSubmitting(true);
     try {
-      const { data: order } = await createOrder({
-        paymentMethod,
-        contactEmail: contactEmail.trim() || undefined,
-        notesCustomer: notes.trim() || undefined,
-        pointsToRedeem: submittedPoints > 0 ? submittedPoints : undefined,
-        couponCode: submittedCoupon ?? undefined,
-        ...(effectiveMode === 'saved' && effectiveAddressId
-          ? { addressId: effectiveAddressId }
-          : { shipping, saveAddress }),
-      });
+      const { data: order } = await createOrder(
+        isGuest
+          ? {
+              paymentMethod,
+              shipping,
+              contactEmail: contactEmail.trim() || undefined,
+              notesCustomer: notes.trim() || undefined,
+              items: guestItemsPayload,
+            }
+          : {
+              paymentMethod,
+              contactEmail: contactEmail.trim() || undefined,
+              notesCustomer: notes.trim() || undefined,
+              pointsToRedeem: submittedPoints > 0 ? submittedPoints : undefined,
+              couponCode: submittedCoupon ?? undefined,
+              ...(effectiveMode === 'saved' && effectiveAddressId
+                ? { addressId: effectiveAddressId }
+                : { shipping, saveAddress }),
+            },
+      );
+      if (isGuest) {
+        clearGuestCart();
+        await refresh();
+        navigate('/orders/lookup', {
+          replace: true,
+          state: { order },
+        });
+        return;
+      }
       await refresh();
       // If the customer opted in to saving the address but the best-effort
       // write failed, carry a flag so the order page can say so.
@@ -167,7 +232,7 @@ export function CheckoutPage() {
       setError(err instanceof ApiRequestError ? err.message : 'Không đặt được đơn hàng. Vui lòng thử lại.');
       await refresh();
       // Re-run the preview so totals/loyalty reflect the post-failure state.
-      if (submittedPoints > 0 || submittedCoupon) {
+      if (isCustomer && (submittedPoints > 0 || submittedCoupon)) {
         const { data } = await previewOrder({
           pointsToRedeem: submittedPoints,
           couponCode: submittedCoupon ?? undefined,
@@ -175,7 +240,7 @@ export function CheckoutPage() {
         if (data) {
           setPreviewOverride(data);
           setAppliedCoupon(data.totals.couponRef?.code ?? null);
-          setAppliedPoints(data.loyalty.pointsToRedeem);
+          setAppliedPoints(data.loyalty?.pointsToRedeem ?? 0);
         } else {
           // The re-preview failed too — fall back to the reloaded base
           // preview so no stale override or ghost apply state remains.
@@ -193,6 +258,17 @@ export function CheckoutPage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (isStaffBlocked) {
+    return (
+      <div className="page-container page">
+        <StateBlock
+          title="Không có quyền truy cập"
+          description="Tài khoản của bạn không được phép sử dụng tính năng này."
+        />
+      </div>
+    );
   }
 
   if (loading) {
@@ -352,19 +428,23 @@ export function CheckoutPage() {
                     onChange={(event) => setShipping({ ...shipping, province: event.target.value })}
                   />
                 </div>
-                <label className="checkbox form-field--wide">
-                  <input
-                    type="checkbox"
-                    checked={saveAddress}
-                    onChange={(event) => setSaveAddress(event.target.checked)}
-                  />
-                  Lưu địa chỉ này cho lần sau
-                </label>
+                {!isGuest ? (
+                  <label className="checkbox form-field--wide">
+                    <input
+                      type="checkbox"
+                      checked={saveAddress}
+                      onChange={(event) => setSaveAddress(event.target.checked)}
+                    />
+                    Lưu địa chỉ này cho lần sau
+                  </label>
+                ) : null}
               </div>
             ) : null}
 
             <div className="form-field checkout-contact">
-              <label htmlFor="contact-email">Email liên hệ</label>
+              <label htmlFor="contact-email">
+                {isGuest ? 'Email liên hệ (không bắt buộc)' : 'Email liên hệ'}
+              </label>
               <input
                 id="contact-email"
                 type="email"
@@ -407,49 +487,55 @@ export function CheckoutPage() {
 
           <section className="checkout-panel" aria-labelledby="coupon-heading">
             <h2 id="coupon-heading">Mã giảm giá</h2>
-            <div className="form-field">
-              <label htmlFor="coupon-code">Nhập mã giảm giá</label>
-              <input
-                id="coupon-code"
-                value={couponInput}
-                maxLength={50}
-                placeholder="Ví dụ: DRDO10"
-                onChange={(event) => setCouponInput(event.target.value)}
-              />
-            </div>
-            <div className="admin-form__actions">
-              <button
-                type="button"
-                className="button button--outline"
-                disabled={applyingCoupon || applyingPoints}
-                onClick={handleApplyCoupon}
-              >
-                {applyingCoupon ? 'Đang áp dụng…' : 'Áp dụng mã'}
-              </button>
-              {appliedCoupon ? (
-                <button
-                  type="button"
-                  className="link-button"
-                  disabled={applyingCoupon || applyingPoints}
-                  onClick={() => {
-                    // Clear the input only once the removal preview
-                    // succeeded — a failed removal must not leave a ghost
-                    // coupon that resubmits.
-                    void applyCoupon('').then((ok) => {
-                      if (ok) setCouponInput('');
-                    });
-                  }}
-                >
-                  Gỡ mã
-                </button>
-              ) : null}
-            </div>
-            {couponError ? (
-              <p className="error-text" role="alert">
-                {couponError}
-              </p>
-            ) : null}
-            {appliedCoupon ? <p className="muted">Đang dùng mã {appliedCoupon}.</p> : null}
+            {isGuest ? (
+              <p className="muted">Đăng nhập để sử dụng mã giảm giá.</p>
+            ) : (
+              <>
+                <div className="form-field">
+                  <label htmlFor="coupon-code">Nhập mã giảm giá</label>
+                  <input
+                    id="coupon-code"
+                    value={couponInput}
+                    maxLength={50}
+                    placeholder="Ví dụ: DRDO10"
+                    onChange={(event) => setCouponInput(event.target.value)}
+                  />
+                </div>
+                <div className="admin-form__actions">
+                  <button
+                    type="button"
+                    className="button button--outline"
+                    disabled={applyingCoupon || applyingPoints}
+                    onClick={handleApplyCoupon}
+                  >
+                    {applyingCoupon ? 'Đang áp dụng…' : 'Áp dụng mã'}
+                  </button>
+                  {appliedCoupon ? (
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={applyingCoupon || applyingPoints}
+                      onClick={() => {
+                        // Clear the input only once the removal preview
+                        // succeeded — a failed removal must not leave a ghost
+                        // coupon that resubmits.
+                        void applyCoupon('').then((ok) => {
+                          if (ok) setCouponInput('');
+                        });
+                      }}
+                    >
+                      Gỡ mã
+                    </button>
+                  ) : null}
+                </div>
+                {couponError ? (
+                  <p className="error-text" role="alert">
+                    {couponError}
+                  </p>
+                ) : null}
+                {appliedCoupon ? <p className="muted">Đang dùng mã {appliedCoupon}.</p> : null}
+              </>
+            )}
           </section>
 
           <section className="checkout-panel" aria-labelledby="loyalty-heading">
@@ -528,6 +614,16 @@ export function CheckoutPage() {
                 </div>
                 <div className="checkout-item__info">
                   <span>{item.product?.name ?? 'Sản phẩm'}</span>
+                  {(item.variantLabel ?? item.product?.variantLabel) || item.product?.sku ? (
+                    <span className="muted">
+                      {[
+                        item.variantLabel ?? item.product?.variantLabel,
+                        item.product?.sku ? `SKU: ${item.product.sku}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  ) : null}
                   <span className="muted">× {item.qty}</span>
                 </div>
                 <span>{formatVnd(item.lineTotal)}</span>
@@ -558,7 +654,9 @@ export function CheckoutPage() {
               <div className="summary-row">
                 <dt>Phí vận chuyển</dt>
                 <dd>
-                  {loyalty?.freeShippingApplied ? 'Miễn phí' : formatVnd(totals.shippingFee)}
+                  {totals.shippingFee === 0 || loyalty?.freeShippingApplied
+                    ? 'Miễn phí'
+                    : formatVnd(totals.shippingFee)}
                 </dd>
               </div>
               {loyalty?.freeShippingApplied ? (

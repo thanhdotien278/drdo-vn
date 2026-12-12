@@ -1,7 +1,7 @@
 import { Schema, model, type InferSchemaType, type HydratedDocument } from 'mongoose';
 import { orderTotalsSchema } from '../modules/orders/orderTotals.js';
 
-export const PAYMENT_METHODS = ['cod', 'bank_transfer', 'momo_manual'] as const;
+export const PAYMENT_METHODS = ['cod', 'bank_transfer'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 export const PAYMENT_STATUSES = ['unpaid', 'paid'] as const;
@@ -21,7 +21,7 @@ export type InventoryState = (typeof INVENTORY_STATES)[number];
 const orderSchema = new Schema(
   {
     orderNo: { type: String, required: true, unique: true, uppercase: true, trim: true, immutable: true },
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     paymentMethod: { type: String, enum: PAYMENT_METHODS, required: true },
     paymentStatus: { type: String, enum: PAYMENT_STATUSES, required: true, default: 'unpaid' },
     orderStatus: { type: String, enum: ORDER_STATUSES, required: true, default: 'pending' },
@@ -43,7 +43,7 @@ const orderSchema = new Schema(
     shippingWard: { type: String, required: true },
     shippingDistrict: { type: String, required: true },
     shippingProvince: { type: String, required: true },
-    contactEmail: { type: String, required: true },
+    contactEmail: { type: String, default: '' },
     notesCustomer: { type: String, default: '' },
     notesInternal: { type: String, default: '' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

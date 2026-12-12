@@ -13,7 +13,9 @@ import type { OrderTotals } from './orderTotals.js';
 export interface OrderItemDto {
   id: string;
   productId: string;
+  variantId: string | null;
   name: string;
+  variantLabel: string;
   sku: string;
   imageUrl: string;
   unitPrice: number;
@@ -90,7 +92,9 @@ function toOrderItemDto(item: OrderItemDocument): OrderItemDto {
   return {
     id: String(item._id),
     productId: String(item.productId),
+    variantId: item.variantId ? String(item.variantId) : null,
     name: item.nameSnapshot,
+    variantLabel: item.variantLabelSnapshot ?? '',
     sku: item.skuSnapshot,
     // Orders placed before image snapshots existed fall back to ''.
     imageUrl: item.imageUrlSnapshot ?? '',
@@ -109,7 +113,7 @@ function toShippingDto(order: OrderDocument): OrderShippingDto {
     ward: order.shippingWard,
     district: order.shippingDistrict,
     province: order.shippingProvince,
-    contactEmail: order.contactEmail,
+    contactEmail: order.contactEmail ?? '',
   };
 }
 

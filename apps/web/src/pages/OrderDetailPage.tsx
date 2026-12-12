@@ -85,6 +85,7 @@ export function OrderDetailPage() {
                   <div className="order-item__info">
                     <p className="order-item__name">{item.name}</p>
                     <p className="muted">
+                      {item.variantLabel ? `${item.variantLabel} · ` : ''}
                       SKU: {item.sku} · {formatVnd(item.unitPrice)} × {item.qty}
                     </p>
                   </div>

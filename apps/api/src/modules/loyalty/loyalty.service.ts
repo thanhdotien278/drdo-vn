@@ -156,6 +156,9 @@ export async function accrueForOrder(
   order: OrderDocument,
   actor?: AuditActorInput | null,
 ): Promise<void> {
+  if (!order.userId) {
+    return;
+  }
   const earnBase = order.totals.grandTotal - order.totals.shippingFee;
   const base = Math.floor(Math.max(0, earnBase) / 1000);
 
@@ -282,11 +285,12 @@ export async function redeemPoints(input: {
 export function shippingFeeForTier(
   tier: MembershipTierDocument | null,
   discountedSubtotal: number,
+  defaultShippingFee: number = SHIPPING_FEE_VND,
 ): number {
   const threshold = tier?.freeShippingThreshold;
   if (threshold === 0) return 0;
   if (threshold != null && discountedSubtotal >= threshold) return 0;
-  return SHIPPING_FEE_VND;
+  return defaultShippingFee;
 }
 
 // ---------- Customer-facing reads ----------

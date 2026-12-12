@@ -17,7 +17,6 @@ export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cod: 'Thanh toán khi nhận hàng (COD)',
   bank_transfer: 'Chuyển khoản ngân hàng',
-  momo_manual: 'Ví MoMo (xác nhận thủ công)',
 };
 
 export const LOYALTY_KIND_LABELS: Record<LoyaltyEntryKind, string> = {

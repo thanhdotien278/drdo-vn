@@ -88,6 +88,7 @@ before(async () => {
   const { OrderModel } = await import('../../models/Order.js');
   const { OrderItemModel } = await import('../../models/OrderItem.js');
   const { OrderStatusEventModel } = await import('../../models/OrderStatusEvent.js');
+  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
   const { hashPassword } = await import('../auth/password.js');
 
   await connectDatabase(TEST_MONGO_URI);
@@ -102,6 +103,7 @@ before(async () => {
     ProductModel.deleteMany({}),
     BrandModel.deleteMany({}),
     CategoryModel.deleteMany({}),
+    SiteSettingModel.deleteMany({}),
   ]);
   await CartItemModel.syncIndexes();
 
@@ -178,8 +180,6 @@ test('anonymous requests to cart/address/order APIs return 401', async () => {
     ['GET', '/api/addresses'],
     ['POST', '/api/addresses'],
     ['GET', '/api/orders'],
-    ['POST', '/api/orders'],
-    ['POST', '/api/orders/preview'],
   ] as const) {
     const res = await api(method, path, method === 'GET' ? {} : { body: {} });
     assert.equal(res.status, 401, `${method} ${path} should reject anonymous requests`);
@@ -595,7 +595,14 @@ test('checkout revalidates stock at order creation time', async () => {
   // …then another buyer reserves everything before this checkout completes.
   await ProductModel.updateOne(
     { _id: products.toner.id },
-    { $set: { stockReserved: products.toner.stockOnHand, availableStock: 0 } },
+    {
+      $set: {
+        stockReserved: products.toner.stockOnHand,
+        availableStock: 0,
+        'variants.0.stockReserved': products.toner.stockOnHand,
+        'variants.0.availableStock': 0,
+      },
+    },
   ).exec();
 
   const res = await checkoutOrder(token);
@@ -766,4 +773,254 @@ test('profile name/phone updates never touch order shipping snapshots', async ()
   const afterShipping = (after.body.data as { shipping: Record<string, string> }).shipping;
   assert.deepEqual(afterShipping, beforeShipping);
   assert.equal(afterShipping.fullName, SHIPPING.fullName);
+});
+
+test('Story 3.3: Guest preview computes 7-field totals using SiteSetting shippingFee and threshold', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { BrandModel } = await import('../../models/Brand.js');
+  const { CategoryModel } = await import('../../models/Category.js');
+  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
+
+  const [brand, category] = await Promise.all([
+    BrandModel.findOne().exec(),
+    CategoryModel.findOne().exec(),
+  ]);
+  const multiProduct = await ProductModel.create({
+    name: 'Serum Đa Biến Thể',
+    slug: 'serum-da-bien-the',
+    sku: 'SERUM-MV-BASE',
+    price: 200_000,
+    stockOnHand: 10,
+    category: category!._id,
+    brand: brand!._id,
+    variants: [
+      {
+        sku: 'SERUM-MV-30',
+        label: '30ml',
+        price: 200_000,
+        salePrice: null,
+        stockOnHand: 5,
+        stockReserved: 0,
+        isActive: true,
+        displayOrder: 0,
+      },
+      {
+        sku: 'SERUM-MV-50',
+        label: '50ml',
+        price: 350_000,
+        salePrice: 300_000,
+        stockOnHand: 2,
+        stockReserved: 0,
+        isActive: true,
+        displayOrder: 1,
+      },
+    ],
+  });
+
+  const v1 = multiProduct.variants[0];
+  const v2 = multiProduct.variants[1];
+
+  await SiteSettingModel.findOneAndUpdate(
+    { key: 'default' },
+    { $set: { defaultShippingFee: 25_000, freeShippingThreshold: 500_000 } },
+    { upsert: true },
+  ).exec();
+
+  // Dưới ngưỡng freeship (200_000 < 500_000) -> shippingFee = 25_000
+  const underThreshold = await api('POST', '/api/orders/preview', {
+    body: {
+      items: [{ productId: String(multiProduct._id), variantId: String(v1._id), qty: 1 }],
+    },
+  });
+  assert.equal(underThreshold.status, 200, JSON.stringify(underThreshold.body));
+  const data1 = underThreshold.body.data as {
+    itemCount: number;
+    loyalty: unknown;
+    totals: Record<string, unknown>;
+  };
+  assert.equal(data1.loyalty, null);
+  assert.equal(data1.itemCount, 1);
+  assert.deepEqual(
+    Object.keys(data1.totals).sort(),
+    [
+      'couponRef',
+      'discountAmount',
+      'grandTotal',
+      'pointsDiscountAmount',
+      'pointsRedeemed',
+      'shippingFee',
+      'subtotal',
+    ].sort(),
+  );
+  assert.equal(data1.totals.subtotal, 200_000);
+  assert.equal(data1.totals.shippingFee, 25_000);
+  assert.equal(data1.totals.grandTotal, 225_000);
+
+  // Đạt ngưỡng freeship (300_000 * 2 = 600_000 >= 500_000) -> shippingFee = 0
+  const overThreshold = await api('POST', '/api/orders/preview', {
+    body: {
+      items: [{ productId: String(multiProduct._id), variantId: String(v2._id), qty: 2 }],
+    },
+  });
+  assert.equal(overThreshold.status, 200, JSON.stringify(overThreshold.body));
+  const data2 = overThreshold.body.data as { totals: { subtotal: number; shippingFee: number; grandTotal: number } };
+  assert.equal(data2.totals.subtotal, 600_000);
+  assert.equal(data2.totals.shippingFee, 0);
+  assert.equal(data2.totals.grandTotal, 600_000);
+});
+
+test('Story 3.3: Guest checkout creates order with userId=null, optional contactEmail, and reserves variant stock', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { OrderModel } = await import('../../models/Order.js');
+  const { OrderItemModel } = await import('../../models/OrderItem.js');
+
+  const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
+  assert.ok(multiProduct);
+  const v1 = multiProduct.variants[0];
+  const v2 = multiProduct.variants[1];
+
+  const res = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'bank_transfer',
+      shipping: SHIPPING,
+      items: [{ productId: String(multiProduct._id), variantId: String(v2._id), qty: 1 }],
+    },
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+
+  const orderDto = res.body.data as {
+    orderNo: string;
+    orderStatus: string;
+    paymentStatus: string;
+    paymentMethod: string;
+    shipping: { contactEmail: string };
+    items: Array<{ variantId: string; variantLabel: string; sku: string; unitPrice: number; qty: number }>;
+  };
+  assert.match(orderDto.orderNo, /^DRD-\d{8}-\d{4}$/);
+  assert.equal(orderDto.orderStatus, 'pending');
+  assert.equal(orderDto.paymentStatus, 'unpaid');
+  assert.equal(orderDto.paymentMethod, 'bank_transfer');
+  assert.equal(orderDto.shipping.contactEmail, '');
+  assert.equal(orderDto.items.length, 1);
+  assert.equal(orderDto.items[0].variantId, String(v2._id));
+  assert.equal(orderDto.items[0].variantLabel, '50ml');
+  assert.equal(orderDto.items[0].sku, 'SERUM-MV-50');
+  assert.equal(orderDto.items[0].unitPrice, 300_000);
+
+  const dbOrder = await OrderModel.findOne({ orderNo: orderDto.orderNo }).exec();
+  assert.ok(dbOrder);
+  assert.equal(dbOrder.userId, null);
+  assert.equal(dbOrder.inventoryState, 'reserved');
+
+  const dbItem = await OrderItemModel.findOne({ orderId: dbOrder._id }).exec();
+  assert.ok(dbItem);
+  assert.equal(String(dbItem.variantId), String(v2._id));
+  assert.equal(dbItem.variantLabelSnapshot, '50ml');
+
+  const updatedProduct = await ProductModel.findById(multiProduct._id).exec();
+  assert.ok(updatedProduct);
+  const updatedV1 = updatedProduct.variants.find((v) => String(v._id) === String(v1._id))!;
+  const updatedV2 = updatedProduct.variants.find((v) => String(v._id) === String(v2._id))!;
+  assert.equal(updatedV1.stockReserved, 0);
+  assert.equal(updatedV1.availableStock, 5);
+  assert.equal(updatedV2.stockReserved, 1);
+  assert.equal(updatedV2.availableStock, 1);
+});
+
+test('Story 3.3: Rejects momo_manual and invalid payment methods with 400', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
+  const v1 = multiProduct!.variants[0];
+
+  const res = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'momo_manual',
+      shipping: SHIPPING,
+      items: [{ productId: String(multiProduct!._id), variantId: String(v1._id), qty: 1 }],
+    },
+  });
+  assert.equal(res.status, 400, JSON.stringify(res.body));
+});
+
+test('Story 3.3: Staff (employee/admin) gets 403 on POST /api/orders/preview and POST /api/orders', async () => {
+  const staffToken = await login('staff@test.dev');
+  const previewRes = await api('POST', '/api/orders/preview', {
+    token: staffToken,
+    body: {},
+  });
+  assert.equal(previewRes.status, 403, JSON.stringify(previewRes.body));
+
+  const orderRes = await api('POST', '/api/orders', {
+    token: staffToken,
+    body: { paymentMethod: 'cod', shipping: SHIPPING },
+  });
+  assert.equal(orderRes.status, 403, JSON.stringify(orderRes.body));
+});
+
+test('Story 3.3: Guest cannot pass addressId, saveAddress, or pointsToRedeem > 0', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
+  const v1 = multiProduct!.variants[0];
+  const items = [{ productId: String(multiProduct!._id), variantId: String(v1._id), qty: 1 }];
+
+  const withAddressId = await api('POST', '/api/orders', {
+    body: { paymentMethod: 'cod', addressId: '507f1f77bcf86cd799439011', items },
+  });
+  assert.equal(withAddressId.status, 400);
+
+  const withSaveAddress = await api('POST', '/api/orders', {
+    body: { paymentMethod: 'cod', shipping: SHIPPING, saveAddress: true, items },
+  });
+  assert.equal(withSaveAddress.status, 400);
+
+  const withPoints = await api('POST', '/api/orders', {
+    body: { paymentMethod: 'cod', shipping: SHIPPING, pointsToRedeem: 100, items },
+  });
+  assert.equal(withPoints.status, 400);
+});
+
+test('Story 3.3: Variant stock reservation compensates line 1 when line 2 lacks stock', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
+  const v1 = multiProduct!.variants[0]; // availableStock = 5, stockReserved = 0
+  const v2 = multiProduct!.variants[1]; // availableStock = 1, stockReserved = 1
+
+  const res = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      shipping: SHIPPING,
+      items: [
+        { productId: String(multiProduct!._id), variantId: String(v1._id), qty: 2 },
+        { productId: String(multiProduct!._id), variantId: String(v2._id), qty: 5 },
+      ],
+    },
+  });
+  assert.equal(res.status, 400, JSON.stringify(res.body));
+  assert.equal(errorCode(res.body), 'INSUFFICIENT_STOCK');
+
+  const reloaded = await ProductModel.findById(multiProduct!._id).exec();
+  const reloadedV1 = reloaded!.variants.find((v) => String(v._id) === String(v1._id))!;
+  const reloadedV2 = reloaded!.variants.find((v) => String(v._id) === String(v2._id))!;
+  assert.equal(reloadedV1.stockReserved, 0, 'line 1 reservation must remain untouched/compensated');
+  assert.equal(reloadedV1.availableStock, 5);
+  assert.equal(reloadedV2.stockReserved, 1);
+  assert.equal(reloadedV2.availableStock, 1);
+});
+
+test('Story 3.3: POST /api/orders enforces rate limit (429 RATE_LIMITED)', async () => {
+  process.env.ENABLE_RATE_LIMIT_IN_TEST = 'true';
+  try {
+    let hit429 = false;
+    for (let i = 0; i < 20; i++) {
+      const res = await api('POST', '/api/orders', { body: {} });
+      if (res.status === 429) {
+        assert.equal(errorCode(res.body), 'RATE_LIMITED');
+        hit429 = true;
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'expected 429 RATE_LIMITED after exceeding limit');
+  } finally {
+    delete process.env.ENABLE_RATE_LIMIT_IN_TEST;
+  }
 });
