@@ -84,6 +84,16 @@ async function buyProduct(token: string, pid: string, qty = 1): Promise<string> 
   return (res.body.data as { orderNo: string }).orderNo;
 }
 
+async function deliverOrder(orderNo: string): Promise<void> {
+  for (const status of ['processing', 'shipped', 'delivered']) {
+    const res = await api('PATCH', `/api/employee/orders/${orderNo}/status`, {
+      token: employeeToken,
+      body: { status },
+    });
+    assert.equal(res.status, 200, `transition ${orderNo} -> ${status} failed: ${JSON.stringify(res.body)}`);
+  }
+}
+
 async function productRating(pid: string): Promise<{ ratingAverage: number; ratingCount: number }> {
   const { ProductModel } = await import('../../models/Product.js');
   const doc = await ProductModel.findById(pid).select('ratingAverage ratingCount').exec();
@@ -196,9 +206,11 @@ test('anonymous and staff roles are rejected on customer review routes', async (
   }
 });
 
-test('customers get 403 on moderation routes; anonymous gets 401', async () => {
+test('customers get 403 on moderation routes; anonymous gets 401; employee and admin RBAC stay exact', async () => {
   assert.equal((await api('GET', '/api/employee/reviews', { token: customerToken })).status, 403);
   assert.equal((await api('GET', '/api/admin/reviews', { token: customerToken })).status, 403);
+  assert.equal((await api('GET', '/api/employee/reviews', { token: adminToken })).status, 403);
+  assert.equal((await api('GET', '/api/admin/reviews', { token: employeeToken })).status, 403);
   assert.equal((await api('GET', '/api/employee/reviews', {})).status, 401);
   assert.equal((await api('GET', '/api/admin/reviews', {})).status, 401);
 });
@@ -230,9 +242,42 @@ test('a customer whose only order was cancelled cannot review', async () => {
   assert.equal(errorCode(res.body), 'REVIEW_NOT_ELIGIBLE');
 });
 
-test('buyer creates a pending review; invalid ratings are rejected', async () => {
-  await buyProduct(customerToken, productId);
+test('pending, processing, and shipped orders are not eligible until delivered', async () => {
+  const orderNo = await buyProduct(customerToken, productId);
 
+  for (const status of [null, 'processing', 'shipped'] as const) {
+    if (status) {
+      const transition = await api('PATCH', `/api/employee/orders/${orderNo}/status`, {
+        token: employeeToken,
+        body: { status },
+      });
+      assert.equal(transition.status, 200, JSON.stringify(transition.body));
+    }
+
+    const me = await api('GET', `/api/products/${productId}/reviews/me`, { token: customerToken });
+    assert.equal(me.status, 200);
+    assert.deepEqual(me.body.data, { review: null, eligible: false });
+
+    const attempt = await api('POST', `/api/products/${productId}/reviews`, {
+      token: customerToken,
+      body: { rating: 5, comment: 'Chưa nhận hàng' },
+    });
+    assert.equal(attempt.status, 403, `status=${status ?? 'pending'} must not allow review`);
+    assert.equal(errorCode(attempt.body), 'REVIEW_NOT_ELIGIBLE');
+  }
+
+  const deliver = await api('PATCH', `/api/employee/orders/${orderNo}/status`, {
+    token: employeeToken,
+    body: { status: 'delivered' },
+  });
+  assert.equal(deliver.status, 200, JSON.stringify(deliver.body));
+
+  const meAfter = await api('GET', `/api/products/${productId}/reviews/me`, { token: customerToken });
+  assert.equal(meAfter.status, 200);
+  assert.deepEqual(meAfter.body.data, { review: null, eligible: true });
+});
+
+test('buyer with delivered order creates a pending review; invalid ratings are rejected', async () => {
   for (const rating of [0, 6, 2.5, 'five']) {
     const res = await api('POST', `/api/products/${productId}/reviews`, {
       token: customerToken,
@@ -250,6 +295,17 @@ test('buyer creates a pending review; invalid ratings are rejected', async () =>
   assert.equal(review.status, 'pending');
   assert.equal(review.rating, 5);
   reviewId = review.id;
+});
+
+test('inactive product cannot receive new reviews', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  await ProductModel.updateOne({ _id: product2Id }, { $set: { isActive: false } }).exec();
+  const res = await api('POST', `/api/products/${product2Id}/reviews`, {
+    token: customer2Token,
+    body: { rating: 5, comment: 'Inactive' },
+  });
+  assert.equal(res.status, 404);
+  await ProductModel.updateOne({ _id: product2Id }, { $set: { isActive: true } }).exec();
 });
 
 test('a pending review is not publicly visible and does not affect ratings', async () => {
@@ -332,7 +388,8 @@ test('editing an approved review returns it to pending and out of the aggregate'
 });
 
 test('a customer cannot edit or delete another customer review', async () => {
-  await buyProduct(customer2Token, product2Id);
+  const orderNo2 = await buyProduct(customer2Token, product2Id);
+  await deliverOrder(orderNo2);
   const created = await api('POST', `/api/products/${product2Id}/reviews`, {
     token: customer2Token,
     body: { rating: 2, comment: 'Hơi chát' },
@@ -364,8 +421,9 @@ test('admin approves the second review; approved-only aggregation is correct', a
   });
   assert.equal(reapprove.status, 200);
 
-  // Second customer buys the same product and adds a 3-star review.
-  await buyProduct(customer2Token, productId);
+  // Second customer buys the same product and adds a 3-star review after delivery.
+  const orderNo3 = await buyProduct(customer2Token, productId);
+  await deliverOrder(orderNo3);
   const created = await api('POST', `/api/products/${productId}/reviews`, {
     token: customer2Token,
     body: { rating: 3, comment: 'Tạm ổn' },

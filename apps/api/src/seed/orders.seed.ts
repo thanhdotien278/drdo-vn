@@ -83,6 +83,20 @@ const SEED_ORDERS: SeedOrder[] = [
       { fromStatus: 'pending', toStatus: 'cancelled', reason: 'Khách yêu cầu hủy trước khi giao' },
     ],
   },
+  {
+    orderNo: 'DRD-SEED-005',
+    orderStatus: 'delivered',
+    paymentMethod: 'cod',
+    inventoryState: 'deducted',
+    itemSkus: [{ sku: 'TOR-HA2-030', qty: 1 }],
+    shippingFee: 0,
+    statusTimeline: [
+      { fromStatus: null, toStatus: 'pending', reason: 'Đặt hàng thành công' },
+      { fromStatus: 'pending', toStatus: 'processing', reason: 'Đã xác nhận đơn hàng' },
+      { fromStatus: 'processing', toStatus: 'shipped', reason: 'Đã bàn giao đơn vị vận chuyển' },
+      { fromStatus: 'shipped', toStatus: 'delivered', reason: 'Giao hàng thành công' },
+    ],
+  },
 ];
 
 export async function seedOrders(): Promise<string> {

@@ -10,10 +10,10 @@ import { parseInput } from '../../utils/validate.js';
 import { toReviewDto, type ReviewDto } from './review.dto.js';
 
 /**
- * Story 7.3 — customer review submission and ownership. Eligibility is
- * purchase-gated (a non-cancelled order containing the product); moderation
- * state changes and rating aggregation live in `reviewModeration.service.ts`
- * so staff rules stay single-sourced for both roles.
+ * Story 6.2 — customer review submission and ownership. Eligibility is
+ * purchase-gated (at least one `delivered` order containing the product);
+ * moderation state changes and rating aggregation live in
+ * `reviewModeration.service.ts` so staff rules stay single-sourced for both roles.
  */
 
 const reviewBodySchema = z.object({
@@ -24,11 +24,11 @@ const reviewBodySchema = z.object({
 const reviewUpdateSchema = reviewBodySchema.partial();
 
 /**
- * Story 7.3 — a customer may review a product only when they own a
- * non-cancelled order containing it (FR-18.3). `delivered` is not required.
+ * Story 6.2 — a customer may review a product only when they own at least one
+ * `delivered` order containing it (FR-17.2).
  */
 export async function hasPurchasedProduct(userId: string, productId: string): Promise<boolean> {
-  const orderIds = await OrderModel.find({ userId, orderStatus: { $ne: 'cancelled' } })
+  const orderIds = await OrderModel.find({ userId, orderStatus: 'delivered' })
     .select('_id')
     .exec();
   if (orderIds.length === 0) {
@@ -80,8 +80,8 @@ export async function createReview(
   const data = parseInput(reviewBodySchema, input);
   assertObjectId(productId, 'Không tìm thấy sản phẩm');
 
-  const product = await ProductModel.findById(productId).select('_id isDeleted').exec();
-  if (!product || product.isDeleted) {
+  const product = await ProductModel.findById(productId).select('_id isDeleted isActive').exec();
+  if (!product || product.isDeleted || !product.isActive) {
     throw ApiError.notFound('Không tìm thấy sản phẩm');
   }
 
@@ -90,7 +90,7 @@ export async function createReview(
     throw new ApiError(
       403,
       'REVIEW_NOT_ELIGIBLE',
-      'Chỉ khách hàng đã mua sản phẩm mới có thể đánh giá',
+      'Chỉ khách hàng có đơn hàng đã giao thành công chứa sản phẩm này mới có thể đánh giá',
     );
   }
 

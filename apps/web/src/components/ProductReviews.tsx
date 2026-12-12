@@ -15,6 +15,7 @@ import type { PageMeta } from '../types/catalog';
 import { formatRating } from '../utils/format';
 import { Pagination } from './Pagination';
 import { StateBlock } from './StateBlock';
+import { Button, Dialog } from './ui';
 
 const MAX_STARS = 5;
 
@@ -112,14 +113,21 @@ function ReviewForm({ initial, submitting, onSubmit, onCancel }: ReviewFormProps
 }
 
 /**
- * Stories 7.3/7.4 — approved reviews plus the signed-in customer's own
+ * Stories 6.2 — approved reviews plus the signed-in customer's own
  * review editor. Pending/rejected reviews never render in the public list.
  */
-export function ProductReviews({ productId }: { productId: string }) {
+export function ProductReviews({
+  productId,
+  onRatingChange,
+}: {
+  productId: string;
+  onRatingChange?: () => void;
+}) {
   const { user } = useAuth();
   const isCustomer = Boolean(user?.roles.includes('customer'));
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,14 +144,18 @@ export function ProductReviews({ productId }: { productId: string }) {
     [productId, isCustomer],
   );
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<unknown>, refreshRating = false) {
     setSubmitting(true);
     setError(null);
     try {
       await action();
       setEditing(false);
+      setConfirmDeleteOpen(false);
       reviews.reload();
       mine.reload();
+      if (refreshRating) {
+        onRatingChange?.();
+      }
     } catch (caught) {
       setError(caught instanceof ApiRequestError ? caught.message : 'Thao tác thất bại');
     } finally {
@@ -183,10 +195,7 @@ export function ProductReviews({ productId }: { productId: string }) {
                   type="button"
                   className="link-button link-button--danger"
                   disabled={submitting}
-                  onClick={() => {
-                    if (!window.confirm('Xóa đánh giá này?')) return;
-                    void run(() => deleteReview(myReview.id));
-                  }}
+                  onClick={() => setConfirmDeleteOpen(true)}
                 >
                   Xóa
                 </button>
@@ -197,9 +206,12 @@ export function ProductReviews({ productId }: { productId: string }) {
               initial={myReview}
               submitting={submitting}
               onSubmit={(rating, comment) =>
-                void run(() => updateReview(myReview.id, { rating, comment }))
+                void run(() => updateReview(myReview.id, { rating, comment }), myReview.status === 'approved')
               }
-              onCancel={() => setEditing(false)}
+              onCancel={() => {
+                setEditing(false);
+                setError(null);
+              }}
             />
           ) : eligible ? (
             <ReviewForm
@@ -209,14 +221,14 @@ export function ProductReviews({ productId }: { productId: string }) {
               }
             />
           ) : (
-            <p className="muted">Bạn có thể đánh giá sau khi mua sản phẩm này.</p>
+            <p className="muted">Bạn có thể đánh giá sau khi đơn hàng được giao thành công.</p>
           )}
         </div>
       ) : null}
 
       {!user ? (
         <p className="muted">
-          <Link to="/login">Đăng nhập</Link> để viết đánh giá nếu bạn đã mua sản phẩm này.
+          <Link to="/login">Đăng nhập</Link> để viết đánh giá sau khi đơn hàng được giao thành công.
         </p>
       ) : null}
 
@@ -250,6 +262,42 @@ export function ProductReviews({ productId }: { productId: string }) {
           {reviews.data ? <Pagination meta={reviews.data.meta} onPageChange={setPage} /> : null}
         </>
       )}
+
+      <Dialog
+        open={confirmDeleteOpen && Boolean(myReview)}
+        onClose={() => {
+          if (!submitting) setConfirmDeleteOpen(false);
+        }}
+        title="Xóa đánh giá"
+        description="Bạn có chắc chắn muốn xóa đánh giá này? Thao tác này không thể hoàn tác."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={submitting || !myReview}
+              onClick={() => {
+                if (!myReview) return;
+                void run(() => deleteReview(myReview.id), myReview.status === 'approved');
+              }}
+            >
+              {submitting ? 'Đang xóa…' : 'Xóa đánh giá'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-text-muted m-0">
+          Nếu đánh giá đang được hiển thị công khai, điểm xếp hạng của sản phẩm sẽ được tính lại ngay sau khi xóa.
+        </p>
+      </Dialog>
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiRequestError } from '../../api/client';
 import type { staffReviewsApi } from '../../api/reviews';
@@ -8,6 +8,20 @@ import type { ReviewStatus, StaffReview } from '../../types/engagement';
 import { formatRating } from '../../utils/format';
 import { Pagination } from '../Pagination';
 import { StateBlock } from '../StateBlock';
+import {
+  Badge,
+  Button,
+  Dialog,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  useToast,
+  type BadgeVariant,
+} from '../ui';
 
 type ReviewsApi = ReturnType<typeof staffReviewsApi>;
 
@@ -18,40 +32,78 @@ const STATUS_OPTIONS: Array<{ value: ReviewStatus | 'all'; label: string }> = [
   { value: 'all', label: 'Tất cả' },
 ];
 
-const STATUS_BADGE: Record<ReviewStatus, { className: string; label: string }> = {
-  pending: { className: 'status status--pending', label: 'Chờ duyệt' },
-  approved: { className: 'status status--delivered', label: 'Đã duyệt' },
-  rejected: { className: 'status status--cancelled', label: 'Bị từ chối' },
+const STATUS_BADGE: Record<ReviewStatus, { variant: BadgeVariant; label: string }> = {
+  pending: { variant: 'gold', label: 'Chờ duyệt' },
+  approved: { variant: 'forest', label: 'Đã duyệt' },
+  rejected: { variant: 'sale', label: 'Bị từ chối' },
 };
 
 /**
- * Story 7.4 — one moderation screen shared by `/employee/reviews` and
- * `/admin/reviews`, matching the StaffOrdersPage pattern.
+ * Story 6.2 — one moderation screen shared by `/employee/reviews` and
+ * `/admin/reviews`, matching the StaffOrdersPage pattern (`UX-DR11`).
  */
 export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsApi }) {
+  const { showToast } = useToast();
   const [status, setStatus] = useState<ReviewStatus | 'all'>('pending');
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<StaffReview | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<StaffReview | null>(null);
 
   const reviews = useAsync<{ items: StaffReview[]; meta: PageMeta }>(
     () => api.fetchReviews({ status, page }),
     [status, page],
   );
 
-  async function run(action: () => Promise<unknown>) {
+  useEffect(() => {
+    if (reviews.status === 'success' && reviews.data && reviews.data.items.length === 0 && page > 1) {
+      setPage(Math.max(1, reviews.data.meta.totalPages));
+    }
+  }, [reviews.status, reviews.data, page]);
+
+  async function run(id: string, action: () => Promise<unknown>, successMessage: string) {
+    setBusyId(id);
     setActionError(null);
     try {
       await action();
+      showToast(successMessage, 'success');
       reviews.reload();
+      return true;
     } catch (error) {
-      setActionError(error instanceof ApiRequestError ? error.message : 'Thao tác thất bại');
+      const message = error instanceof ApiRequestError ? error.message : 'Thao tác thất bại';
+      setActionError(message);
+      showToast(message, 'error');
+      return false;
+    } finally {
+      setBusyId(null);
     }
   }
 
-  function moderate(review: StaffReview, next: 'approved' | 'rejected') {
-    const note =
-      next === 'rejected' ? window.prompt('Lý do từ chối (không bắt buộc):') ?? undefined : undefined;
-    void run(() => api.setStatus(review.id, next, note));
+  async function handleConfirmReject() {
+    if (!rejectTarget) return;
+    const ok = await run(
+      rejectTarget.id,
+      () => api.setStatus(rejectTarget.id, 'rejected', rejectReason.trim() || undefined),
+      'Đã từ chối đánh giá',
+    );
+    if (ok) {
+      setRejectTarget(null);
+      setRejectReason('');
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    const ok = await run(
+      deleteTarget.id,
+      () => api.remove(deleteTarget.id),
+      'Đã xóa đánh giá',
+    );
+    if (ok) {
+      setDeleteTarget(null);
+    }
   }
 
   return (
@@ -61,10 +113,10 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
       </div>
 
       <div className="staff-toolbar">
-        <div className="form-field">
-          <label htmlFor="review-status-filter">Trạng thái</label>
-          <select
+        <div className="form-field max-w-xs">
+          <Select
             id="review-status-filter"
+            label="Trạng thái"
             value={status}
             onChange={(event) => {
               setStatus(event.target.value as typeof status);
@@ -76,7 +128,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
                 {option.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -99,86 +151,191 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
         <StateBlock title="Không có đánh giá" description="Không có đánh giá nào ở trạng thái này." />
       ) : (
         <>
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Sản phẩm</th>
-                <th>Khách hàng</th>
-                <th>Sao</th>
-                <th>Nội dung</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reviews.data!.items.map((review) => (
-                <tr key={review.id}>
-                  <td>
-                    {review.product ? (
-                      <Link to={`/products/${review.product.slug}`}>{review.product.name}</Link>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td>
-                    {review.customer ? (
-                      <>
-                        {review.customer.fullName}
-                        <br />
-                        <span className="muted">{review.customer.email}</span>
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td>{formatRating(review.rating)} ★</td>
-                  <td className="admin-table__comment">{review.comment || '—'}</td>
-                  <td>
-                    <span className={STATUS_BADGE[review.status].className}>
-                      {STATUS_BADGE[review.status].label}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="admin-table__actions">
-                      {review.status !== 'approved' ? (
-                        <button
-                          type="button"
-                          className="link-button"
-                          onClick={() => moderate(review, 'approved')}
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Sản phẩm</TableHead>
+                <TableHead>Khách hàng</TableHead>
+                <TableHead>Sao</TableHead>
+                <TableHead>Nội dung</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead>Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {reviews.data!.items.map((review) => {
+                const isBusy = busyId === review.id;
+                const badge = STATUS_BADGE[review.status];
+                return (
+                  <TableRow key={review.id}>
+                    <TableCell>
+                      {review.product ? (
+                        <Link
+                          to={`/products/${review.product.slug}`}
+                          className="font-medium text-forest hover:underline"
                         >
-                          Duyệt
-                        </button>
-                      ) : null}
-                      {review.status !== 'rejected' ? (
-                        <button
-                          type="button"
-                          className="link-button"
-                          onClick={() => moderate(review, 'rejected')}
+                          {review.product.name}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {review.customer ? (
+                        <div>
+                          <div className="font-medium">{review.customer.fullName}</div>
+                          <div className="text-xs text-text-muted">{review.customer.email}</div>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-medium">
+                      {formatRating(review.rating)} ★
+                    </TableCell>
+                    <TableCell className="max-w-xs break-words text-sm">
+                      {review.comment || '—'}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={badge.variant}>{badge.label}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {review.status !== 'approved' ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void run(
+                                review.id,
+                                () => api.setStatus(review.id, 'approved'),
+                                'Đã duyệt đánh giá',
+                              )
+                            }
+                          >
+                            Duyệt
+                          </Button>
+                        ) : null}
+                        {review.status !== 'rejected' ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setRejectTarget(review);
+                              setRejectReason('');
+                            }}
+                          >
+                            Từ chối
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={isBusy}
+                          onClick={() => setDeleteTarget(review)}
                         >
-                          Từ chối
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="link-button link-button--danger"
-                        onClick={() => {
-                          if (!window.confirm('Xóa vĩnh viễn đánh giá này?')) return;
-                          void run(() => api.remove(review.id));
-                        }}
-                      >
-                        Xóa
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                          Xóa
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
           {reviews.data && reviews.data.meta.totalPages > 1 ? (
             <Pagination meta={reviews.data.meta} onPageChange={setPage} />
           ) : null}
         </>
       )}
+
+      <Dialog
+        open={Boolean(rejectTarget)}
+        onClose={() => {
+          if (!busyId) {
+            setRejectTarget(null);
+            setRejectReason('');
+          }
+        }}
+        title="Từ chối đánh giá"
+        description={
+          rejectTarget?.product
+            ? `Đánh giá cho sản phẩm "${rejectTarget.product.name}" sẽ không hiển thị công khai.`
+            : 'Đánh giá bị từ chối sẽ không hiển thị công khai.'
+        }
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={Boolean(busyId)}
+              onClick={() => {
+                setRejectTarget(null);
+                setRejectReason('');
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={Boolean(busyId)}
+              onClick={() => void handleConfirmReject()}
+            >
+              {busyId ? 'Đang xử lý…' : 'Xác nhận từ chối'}
+            </Button>
+          </>
+        }
+      >
+        <div className="form-field">
+          <label htmlFor="reject-review-reason">Lý do từ chối (không bắt buộc)</label>
+          <textarea
+            id="reject-review-reason"
+            rows={3}
+            maxLength={500}
+            value={rejectReason}
+            onChange={(event) => setRejectReason(event.target.value)}
+            placeholder="Ví dụ: Nội dung không phù hợp hoặc chứa thông tin quảng cáo…"
+          />
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => {
+          if (!busyId) setDeleteTarget(null);
+        }}
+        title="Xóa đánh giá"
+        description="Bạn có chắc chắn muốn xóa vĩnh viễn đánh giá này? Thao tác này sẽ được ghi vào AuditLog."
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={Boolean(busyId)}
+              onClick={() => setDeleteTarget(null)}
+            >
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={Boolean(busyId)}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {busyId ? 'Đang xóa…' : 'Xóa vĩnh viễn'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-text-muted m-0">
+          {deleteTarget?.comment
+            ? `Nội dung: "${deleteTarget.comment}"`
+            : 'Đánh giá không có nội dung văn bản.'}
+        </p>
+      </Dialog>
     </div>
   );
 }

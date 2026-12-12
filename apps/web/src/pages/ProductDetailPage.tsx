@@ -341,7 +341,7 @@ export function ProductDetailPage() {
         </DetailBlock>
       ) : null}
 
-      <ProductReviews productId={data.id} />
+      <ProductReviews productId={data.id} onRatingChange={product.silentReload} />
 
       {related.data && related.data.length > 0 ? (
         <DetailBlock title="Sản phẩm liên quan">

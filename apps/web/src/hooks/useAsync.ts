@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type AsyncStatus = 'loading' | 'success' | 'error';
 
@@ -7,6 +7,7 @@ export interface AsyncState<T> {
   data: T | null;
   error: Error | null;
   reload: () => void;
+  silentReload: () => void;
 }
 
 export function useAsync<T>(loader: () => Promise<T>, deps: readonly unknown[]): AsyncState<T> {
@@ -14,14 +15,25 @@ export function useAsync<T>(loader: () => Promise<T>, deps: readonly unknown[]):
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const silentRef = useRef(false);
 
   const reload = useCallback(() => {
+    silentRef.current = false;
+    setReloadToken((token) => token + 1);
+  }, []);
+
+  const silentReload = useCallback(() => {
+    silentRef.current = true;
     setReloadToken((token) => token + 1);
   }, []);
 
   useEffect(() => {
     let active = true;
-    setStatus('loading');
+    const isSilent = silentRef.current;
+    silentRef.current = false;
+    if (!isSilent) {
+      setStatus('loading');
+    }
     setError(null);
 
     loader()
@@ -33,7 +45,9 @@ export function useAsync<T>(loader: () => Promise<T>, deps: readonly unknown[]):
       .catch((caught: unknown) => {
         if (!active) return;
         setError(caught instanceof Error ? caught : new Error('Đã xảy ra lỗi không xác định'));
-        setStatus('error');
+        if (!isSilent) {
+          setStatus('error');
+        }
       });
 
     return () => {
@@ -42,5 +56,5 @@ export function useAsync<T>(loader: () => Promise<T>, deps: readonly unknown[]):
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, reloadToken]);
 
-  return { status, data, error, reload };
+  return { status, data, error, reload, silentReload };
 }
