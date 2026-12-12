@@ -1,5 +1,17 @@
 /** Epic 7 — customer engagement wire types (wishlist, reviews, banners). */
 
+export interface WishlistVariant {
+  id: string;
+  label: string;
+  sku: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  availableStock: number;
+  inStock: boolean;
+  imageUrl: string;
+}
+
 export interface WishlistProduct {
   id: string;
   name: string;
@@ -10,8 +22,18 @@ export interface WishlistProduct {
   price: number;
   salePrice: number | null;
   effectivePrice: number;
+  minPrice?: number;
+  maxPrice?: number;
+  hasMultiplePrices?: boolean;
+  discountPercent?: number;
   availableStock: number;
   inStock: boolean;
+  brand?: { id: string; name: string; slug: string } | null;
+  ratingAverage?: number;
+  ratingCount?: number;
+  volume?: string;
+  skinTypes?: string[];
+  variants: WishlistVariant[];
 }
 
 export interface WishlistItem {

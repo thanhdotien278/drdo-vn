@@ -46,6 +46,18 @@ async function login(email: string): Promise<string> {
   return (res.body.data as { token: string }).token;
 }
 
+interface WishlistVariantEntry {
+  id: string;
+  label: string;
+  sku: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  availableStock: number;
+  inStock: boolean;
+  imageUrl: string;
+}
+
 interface WishlistEntry {
   id: string;
   product: {
@@ -55,8 +67,15 @@ interface WishlistEntry {
     price: number;
     salePrice: number | null;
     effectivePrice: number;
+    minPrice: number;
+    maxPrice: number;
+    hasMultiplePrices: boolean;
     availableStock: number;
     inStock: boolean;
+    brand: { id: string; name: string; slug: string } | null;
+    ratingAverage: number;
+    ratingCount: number;
+    variants: WishlistVariantEntry[];
   };
 }
 
@@ -367,4 +386,189 @@ test('remove deletes only the caller entry; unknown ids are 404', async () => {
 
   const malformed = await api('DELETE', '/api/wishlist/items/nope', { token: customerToken });
   assert.equal(malformed.status, 404);
+});
+
+// ---------- Story 6.1: active variants, 0-variant hide, variant move-to-cart ----------
+
+test('add rejects inactive product', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  await ProductModel.updateOne({ _id: secondProductId }, { $set: { isActive: false } }).exec();
+  const res = await api('POST', '/api/wishlist/items', {
+    token: customerToken,
+    body: { productId: secondProductId },
+  });
+  assert.equal(res.status, 400);
+  assert.equal(errorCode(res.body), 'PRODUCT_UNAVAILABLE');
+  await ProductModel.updateOne({ _id: secondProductId }, { $set: { isActive: true } }).exec();
+});
+
+test('wishlist computes minPrice/maxPrice/hasMultiplePrices/brand/variants and hides 0-active-variant products without deleting DB row', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { BrandModel } = await import('../../models/Brand.js');
+  const { CategoryModel } = await import('../../models/Category.js');
+  const brand = await BrandModel.findOne({ slug: 'test-brand' }).exec();
+  const category = await CategoryModel.findOne({ slug: 'test-category' }).exec();
+  assert.ok(brand && category);
+
+  const multi = await ProductModel.create({
+    name: 'Kem Chống Nắng Multi',
+    slug: 'kcn-multi',
+    sku: 'KCN-30',
+    price: 220_000,
+    ratingAverage: 4.5,
+    ratingCount: 12,
+    category: category._id,
+    brand: brand._id,
+    isActive: true,
+    variants: [
+      {
+        sku: 'KCN-30ML',
+        label: '30ml',
+        price: 220_000,
+        salePrice: 199_000,
+        stockOnHand: 2,
+        stockReserved: 0,
+        isActive: true,
+        displayOrder: 0,
+      },
+      {
+        sku: 'KCN-50ML',
+        label: '50ml',
+        price: 350_000,
+        salePrice: null,
+        stockOnHand: 4,
+        stockReserved: 1,
+        isActive: true,
+        displayOrder: 1,
+      },
+      {
+        sku: 'KCN-OLD',
+        label: '15ml (Ngừng)',
+        price: 120_000,
+        stockOnHand: 5,
+        isActive: false,
+        displayOrder: 2,
+      },
+    ],
+  });
+
+  await api('POST', '/api/wishlist/items', {
+    token: customerToken,
+    body: { productId: String(multi._id) },
+  });
+
+  const list = await api('GET', '/api/wishlist', { token: customerToken });
+  assert.equal(list.status, 200);
+  const entry = (list.body.data as WishlistEntry[]).find((e) => e.product.id === String(multi._id));
+  assert.ok(entry);
+  assert.equal(entry.product.brand?.name, 'Test Brand');
+  assert.equal(entry.product.ratingAverage, 4.5);
+  assert.equal(entry.product.ratingCount, 12);
+  assert.equal(entry.product.variants.length, 2, 'only active variants returned');
+  assert.equal(entry.product.minPrice, 199_000);
+  assert.equal(entry.product.maxPrice, 350_000);
+  assert.equal(entry.product.hasMultiplePrices, true);
+  assert.equal(entry.product.availableStock, 5, '2 + (4 - 1) = 5');
+
+  // Deactivate all variants -> hidden from response, row kept in DB
+  await ProductModel.updateOne(
+    { _id: multi._id },
+    { $set: { 'variants.$[].isActive': false } },
+  ).exec();
+  const hiddenList = await api('GET', '/api/wishlist', { token: customerToken });
+  assert.ok(
+    !(hiddenList.body.data as WishlistEntry[]).some((e) => e.product.id === String(multi._id)),
+    '0-active-variant product hidden',
+  );
+  const user = await (await import('../../models/User.js')).UserModel.findOne({
+    email: 'cust@test.dev',
+  }).exec();
+  assert.ok(
+    (await wishlistRows(String(user!._id))).some((r) => String(r.productId) === String(multi._id)),
+    'wishlist DB row preserved when 0 active variants',
+  );
+
+  // Reactivate variants for move-to-cart test
+  await ProductModel.updateOne(
+    { _id: multi._id },
+    { $set: { 'variants.0.isActive': true, 'variants.1.isActive': true } },
+  ).exec();
+
+  const reloaded = await api('GET', '/api/wishlist', { token: customerToken });
+  const reloadedEntry = (reloaded.body.data as WishlistEntry[]).find(
+    (e) => e.product.id === String(multi._id),
+  );
+  assert.ok(reloadedEntry);
+
+  // Move without variantId on multi-variant product -> 400
+  const noVariant = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: {},
+  });
+  assert.equal(noVariant.status, 400);
+
+  // Move with invalid / foreign variantId -> 400
+  const badVariant = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: { variantId: '000000000000000000000000' },
+  });
+  assert.equal(badVariant.status, 400);
+
+  // Move with inactive variantId -> 400 PRODUCT_UNAVAILABLE
+  const inactiveVariant = multi.variants.find((v) => v.sku === 'KCN-OLD');
+  assert.ok(inactiveVariant?._id);
+  const moveInactiveVar = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: { variantId: String(inactiveVariant._id) },
+  });
+  assert.equal(moveInactiveVar.status, 400);
+  assert.equal(errorCode(moveInactiveVar.body), 'PRODUCT_UNAVAILABLE');
+
+  // Move with malformed variantId -> 400
+  const malformedVar = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: { variantId: 'not-an-id' },
+  });
+  assert.equal(malformedVar.status, 400);
+
+  // Move with valid variantId (50ml) -> adds exact variant & removes wishlist row
+  const v50 = reloadedEntry.product.variants.find((v) => v.label === '50ml');
+  assert.ok(v50);
+  const okMove = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: { variantId: v50.id },
+  });
+  assert.equal(okMove.status, 200, JSON.stringify(okMove.body));
+  const moveData = okMove.body.data as {
+    wishlist: WishlistEntry[];
+    cart: { items: Array<{ product: { id: string } | null; variantId: string; qty: number }> };
+  };
+  assert.ok(!moveData.wishlist.some((e) => e.product.id === String(multi._id)));
+  assert.ok(
+    moveData.cart.items.some(
+      (ci) => ci.product?.id === String(multi._id) && ci.variantId === v50.id,
+    ),
+  );
+
+  // Exceeding availableStock on repeated move preserves wishlist row
+  await api('POST', '/api/wishlist/items', {
+    token: customerToken,
+    body: { productId: String(multi._id) },
+  });
+  // v50 has availableStock = 3 (already 1 in cart). Add 2 more directly to reach cap 3.
+  await api('POST', '/api/cart/items', {
+    token: customerToken,
+    body: { productId: String(multi._id), variantId: v50.id, qty: 2 },
+  });
+  const overStockMove = await api('POST', `/api/wishlist/items/${multi._id}/move-to-cart`, {
+    token: customerToken,
+    body: { variantId: v50.id },
+  });
+  assert.equal(overStockMove.status, 400);
+  assert.equal(errorCode(overStockMove.body), 'INSUFFICIENT_STOCK');
+  const afterOver = await api('GET', '/api/wishlist', { token: customerToken });
+  assert.ok(
+    (afterOver.body.data as WishlistEntry[]).some((e) => e.product.id === String(multi._id)),
+    'wishlist row preserved when move exceeds availableStock',
+  );
 });

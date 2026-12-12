@@ -14,11 +14,12 @@ export function removeWishlistItem(productId: string): Promise<{ data: WishlistI
   return apiRequest<WishlistItem[]>('DELETE', `/wishlist/items/${encodeURIComponent(productId)}`);
 }
 
-/** Story 7.2 — add to cart via the Epic 3 service; the row is removed server-side on success. */
+/** Story 6.1 — add to cart via the Epic 3 service; the row is removed server-side on success. */
 export function moveWishlistToCart(
   productId: string,
+  variantId?: string,
 ): Promise<{ data: { wishlist: WishlistItem[]; cart: Cart } }> {
   return apiRequest('POST', `/wishlist/items/${encodeURIComponent(productId)}/move-to-cart`, {
-    body: {},
+    body: variantId ? { variantId } : {},
   });
 }

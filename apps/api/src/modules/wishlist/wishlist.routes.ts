@@ -41,6 +41,8 @@ wishlistRouter.delete(
 wishlistRouter.post(
   '/wishlist/items/:productId/move-to-cart',
   asyncHandler(async (req, res) => {
-    res.json({ data: await moveWishlistItemToCart(getAuthUser(req).id, req.params.productId) });
+    res.json({
+      data: await moveWishlistItemToCart(getAuthUser(req).id, req.params.productId, req.body),
+    });
   }),
 );
