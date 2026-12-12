@@ -1,15 +1,19 @@
-# DrDo.vn MVP ERD
+# DrDo.vn Release 1 ERD
 
-MVP enum constraints:
+> Tài liệu mô hình dữ liệu chuẩn cho **Release 1 (Production Commerce Ready)**, đồng bộ với `docs/prd.md` và `docs/requirements.md`.
+
+## Ràng buộc Enum Release 1
 
 - `USERS.status`: `active`, `blocked`, `inactive`
 - `USERS.roles`: `customer`, `employee`, `admin`
 - `ORDERS.paymentStatus`: `unpaid`, `paid`
-- `ORDERS.paymentMethod`: `cod`, `bank_transfer`, `momo_manual`
+- `ORDERS.paymentMethod`: `cod`, `bank_transfer` *(loại bỏ `momo_manual`)*
 - `ORDERS.orderStatus`: `pending`, `processing`, `shipped`, `delivered`, `cancelled`
-- `PAYMENTS.status`: `unpaid`, `paid`
+- `ORDERS.inventoryState`: `reserved`, `deducted`, `released`
 - `PROMOTIONS.discountType`: `percentage`, `fixed_amount`
 - `COUPON_REDEMPTIONS.status`: `applied`, `released`
+- `REVIEWS.status`: `pending`, `approved`, `rejected`
+- `LOYALTY_LEDGER.type`: `accrual`, `redemption`, `refund`, `adjustment`
 
 ```mermaid
 erDiagram
@@ -25,6 +29,30 @@ erDiagram
     datetime createdAt
     datetime updatedAt
     datetime lastLoginAt
+  }
+
+  REFRESH_SESSIONS {
+    string _id PK
+    string userId FK
+    string familyId
+    string tokenHash UK
+    datetime expiresAt
+    datetime revokedAt
+    string replacedByHash
+    string userAgent
+    string ip
+    datetime createdAt
+    datetime updatedAt
+  }
+
+  PASSWORD_RESET_TOKENS {
+    string _id PK
+    string userId FK
+    string tokenHash UK
+    datetime expiresAt
+    datetime usedAt
+    datetime createdAt
+    datetime updatedAt
   }
 
   ADDRESSES {
@@ -48,7 +76,9 @@ erDiagram
     string slug UK
     string logoUrl
     string description
+    int displayOrder
     boolean isActive
+    boolean isDeleted
     datetime createdAt
     datetime updatedAt
   }
@@ -58,8 +88,9 @@ erDiagram
     string name
     string slug UK
     string parentId FK
-    int sortOrder
+    int displayOrder
     boolean isActive
+    boolean isDeleted
     datetime createdAt
     datetime updatedAt
   }
@@ -68,22 +99,21 @@ erDiagram
     string _id PK
     string name
     string slug UK
-    string sku UK
     string brandId FK
-    string[] categoryIds
+    string categoryId FK
     string shortDescription
     string description
-    number listPrice
-    number salePrice
-    string currency
-    number stockOnHand
-    number stockReserved
+    string ingredients
+    string[] benefits
+    string usageInstructions
+    string[] skinTypes
+    object[] variants
+    object[] images
+    number ratingAverage
+    number ratingCount
+    number soldCount
     boolean isActive
     boolean isDeleted
-    string[] imageUrls
-    string[] tags
-    number ratingAvg
-    number ratingCount
     datetime createdAt
     datetime updatedAt
   }
@@ -98,6 +128,7 @@ erDiagram
     string _id PK
     string cartId FK
     string productId FK
+    string variantId
     int qty
     number unitPriceSnapshot
     datetime addedAt
@@ -111,15 +142,11 @@ erDiagram
     string paymentStatus
     string orderStatus
     datetime paidAt
-    number subtotal
-    number discountAmount
-    object couponRef
-    number pointsRedeemed
-    number pointsDiscountAmount
-    number shippingFee
-    number grandTotal
+    object totals
     string inventoryState
     string membershipTierCode
+    string carrierName
+    string trackingCode
     string shippingFullName
     string shippingPhone
     string shippingLine1
@@ -139,7 +166,9 @@ erDiagram
     string _id PK
     string orderId FK
     string productId FK
+    string variantId
     string nameSnapshot
+    string variantLabelSnapshot
     string skuSnapshot
     string imageUrlSnapshot
     number unitPrice
@@ -202,16 +231,15 @@ erDiagram
     datetime createdAt
   }
 
-  PAYMENTS {
+  SITE_SETTINGS {
     string _id PK
-    string orderId FK
-    string method
-    string status
-    number amount
-    string currency
+    string key UK
+    string vietqrBankCode
+    string vietqrAccountNumber
+    string vietqrAccountName
+    number defaultShippingFee
+    number freeShippingThreshold
     string updatedBy FK
-    string note
-    datetime paidAt
     datetime createdAt
     datetime updatedAt
   }
@@ -219,25 +247,19 @@ erDiagram
   AUDIT_LOGS {
     string _id PK
     string actorId FK
+    string actorRole
+    string actorLabel
     string action
     string entityType
     string entityId
-    string details
+    object previousValue
+    object nextValue
+    string note
     datetime createdAt
   }
 
-  ROLES {
-    string _id PK
-    string name UK
-    string description
-  }
-
-  ROLE_PERMISSIONS {
-    string _id PK
-    string roleId FK
-    string permissionKey
-  }
-
+  USERS ||--o{ REFRESH_SESSIONS : holds
+  USERS ||--o{ PASSWORD_RESET_TOKENS : requests
   USERS ||--o{ ADDRESSES : has
   USERS ||--o{ CARTS : owns
   CARTS ||--o{ CART_ITEMS : contains
@@ -245,35 +267,28 @@ erDiagram
 
   BRANDS ||--o{ PRODUCTS : brands
   CATEGORIES ||--o{ CATEGORIES : parent_of
-  CATEGORIES }o--o{ PRODUCTS : categorizes
+  CATEGORIES ||--o{ PRODUCTS : categorizes
 
-  USERS ||--o{ ORDERS : places
+  USERS o|--o{ ORDERS : places
   ORDERS ||--o{ ORDER_ITEMS : includes
   PRODUCTS ||--o{ ORDER_ITEMS : sold_as
 
   ORDERS ||--o{ ORDER_STATUS_EVENTS : status_history
-  USERS ||--o{ ORDER_STATUS_EVENTS : changes
+  USERS o|--o{ ORDER_STATUS_EVENTS : changes
 
   PROMOTIONS ||--o{ COUPONS : issues
   COUPONS ||--o{ COUPON_REDEMPTIONS : redeemed_as
   ORDERS ||--o| COUPON_REDEMPTIONS : applies
-  USERS ||--o{ COUPON_REDEMPTIONS : redeems
-
-  ORDERS ||--o{ PAYMENTS : has
-  USERS ||--o{ PAYMENTS : updates
-
-  USERS }o--o{ ROLES : assigned
-  ROLES ||--o{ ROLE_PERMISSIONS : grants
+  USERS o|--o{ COUPON_REDEMPTIONS : redeems
 
   USERS ||--o{ AUDIT_LOGS : performs
 ```
 
-MVP entities added 2026-07-26 alongside the PRD scope change: `WISHLIST_ITEMS`, `REVIEWS`, `BANNERS`, `MEMBERSHIP_TIERS`, `LOYALTY_LEDGER`, `LOYALTY_ACCOUNTS`, `PROMOTIONS`, `COUPONS`, `COUPON_REDEMPTIONS`, `AUDIT_LOGS`.
+## Ghi chú Thiết kế Dữ liệu Release 1
 
-Note on ORDERS: the totals block is exactly the seven FR-09.7 fields, always stored even when zero. `couponRef` is an embedded immutable snapshot (couponId, promotionId, code, discountType, discountValue, maxDiscountAmount), null when no coupon was used. `inventoryState` (`reserved` | `deducted` | `released`) is the exactly-once marker that makes shipment deduction and cancellation release idempotent without transactions (ADR-0011).
-
-Note on COUPONS: `code` is unique and uppercased. Soft deletion rewrites it to `<code>--del-<ts>` so the original code is freed for reuse while the row (and `couponRef.couponId` on historical orders) survives.
-
-There is deliberately **no `PAYMENTS` collection** in MVP: order-level `paymentStatus`/`paidAt` plus the audit log already satisfy FR-04.9-04.12, and a separate document would be a second source of truth. It returns in Phase 2 when real gateway attempts need modelling.
-
-Phase 2 entities: payment provider events, returns, refunds, and stock history.
+- **`PRODUCTS.variants[]`:** Mảng nhúng các biến thể 1 trục (tối thiểu 1 phần tử). Mỗi phần tử gồm `{ _id, sku (unique uppercase), label, price, salePrice, effectivePrice, stockOnHand, stockReserved, availableStock, lowStockThreshold, imageUrl, isActive, displayOrder }`.
+- **`ORDERS.userId`:** Nullable (`null` đối với đơn Guest Checkout). Thông tin giao hàng không có `postalCode`. `carrierName` và `trackingCode` mặc định rỗng, được điền khi chuyển `processing -> shipped`.
+- **`ORDERS.totals`:** Khối 7 trường cố định (`subtotal`, `discountAmount`, `couponRef`, `pointsRedeemed`, `pointsDiscountAmount`, `shippingFee`, `grandTotal`) luôn lưu đủ kể cả khi bằng `0`.
+- **`ORDERS.inventoryState`:** Cờ idempotent (`reserved` | `deducted` | `released`) giúp trừ/nhả tồn kho cấp `variantId` đúng 1 lần mà không cần multi-document transaction.
+- **Engagement & Loyalty:** Các collection `WISHLIST_ITEMS`, `REVIEWS`, `BANNERS`, `MEMBERSHIP_TIERS`, `LOYALTY_ACCOUNTS`, `LOYALTY_LEDGER` tiếp tục dùng ở Release 1. `LOYALTY_LEDGER` ghi bút toán `accrual` duy nhất 1 lần tại `delivered` (unique partial index trên `(orderId, type)`), `redemption` khi tạo đơn và `refund` tự động khi hủy đơn trước `shipped`.
+- **Không dùng trong Release 1:** Không tồn tại collection `PAYMENTS`, `ROLES` hay `ROLE_PERMISSIONS` rời; trạng thái thanh toán lưu trực tiếp trên `ORDERS` kèm lịch sử trong `AUDIT_LOGS`.

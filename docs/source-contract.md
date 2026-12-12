@@ -1,51 +1,28 @@
-# DrDo.vn Source Contract
+# DrDo.vn Source Contract (Release 1)
 
-This document is the developer source index for the clean rebuild. Prefer these files over any legacy DrDo2/DrDo3 layout or Phase 2 assumptions.
+Tài liệu này là chỉ mục nguồn phát triển chuẩn cho đợt tái cấu trúc **Release 1 (Production Commerce Ready)**. Mọi thay đổi code trong `apps/` phải tuân thủ các tài liệu chuẩn dưới đây.
 
-## Authoritative domain decisions
+## Thứ tự Ưu tiên Tài liệu Nguồn
 
-| Priority | Path | Role |
+| Ưu tiên | Đường dẫn | Vai trò |
 | --- | --- | --- |
-| 1 | `docs/prd.md` | Product requirements — wins on any conflict |
-| 2 | `docs/epics.md` | Epic/story breakdown and execution waves |
+| 1 | `docs/prd.md` | Quy chuẩn sản phẩm cao nhất (Single Source of Truth) |
+| 2 | `docs/requirements.md` | Đặc tả yêu cầu chức năng (`FR-01` → `FR-19`) & phi chức năng |
+| 3 | `docs/descriptions.md` | Tóm lược dự án & hành trình người dùng |
+| 4 | `docs/epics.md` | Kế hoạch tái cấu trúc & triển khai theo Waves (Wave 0 → Wave 5) |
+| 5 | `docs/erd.md` | Mô hình dữ liệu & ràng buộc enum |
+| 6 | `docs/api-spec.md` | Hợp đồng REST API & ma trận RBAC |
+| 7 | `docs/admin-dashboard-mvp.md` | Phạm vi vận hành Admin & Employee |
+| 8 | `docs/qa-feature-regression.md` | Checklist nghiệm thu & hồi quy Release 1 |
 
-## Core product source references
+## Ràng buộc Bất biến của Release 1 (Hard Constraints)
 
-| Path | Role |
-| --- | --- |
-| `docs/requirements.md` | Functional requirements |
-| `docs/descriptions.md` | Feature descriptions and journeys |
-| `docs/erd.md` | Data model / ERD notes |
-| `docs/api-spec.md` | REST API contract and RBAC matrix |
-| `docs/admin-dashboard-mvp.md` | Admin MVP scope |
-| `docs/qa-feature-regression.md` | QA / regression expectations |
-| `docs/payment-design.md` | Payment design (manual MVP; no gateway) |
-
-## MVP hard constraints (do not re-litigate in code)
-
-- Payment gateway integration is **out of MVP** (no MoMo gateway/IPN/callback/payUrl/signature).
-- MVP payment is **manual only**: `paymentStatus` is `unpaid` | `paid`; `paymentMethod` is `cod` | `bank_transfer` | `momo_manual`.
-- Admin and Employee may manually update `paymentStatus`; Customer may not. Every payment status change writes an audit log.
-- Promotions/coupons are **Phase 1 / MVP**: Admin-only writes, Employee read-only in order context, one coupon per order, validated server-side, snapshotted immutably onto the order. Coupon delete is a soft delete.
-- Order totals are a fixed **seven-field block** (`subtotal`, `discountAmount`, `couponRef`, `pointsRedeemed`, `pointsDiscountAmount`, `shippingFee`, `grandTotal`), stored on every order even when zero, computed server-side, `grandTotal` never negative. Client-supplied totals are never trusted.
-- Loyalty points accrue at **`shipped`**, never at `paid`, at most once per order. Balances derive from an append-only ledger.
-- Reviews are **moderated**: a new review starts `pending`; only approved reviews are public.
-- Wishlist, reviews, banners, loyalty and memberships are **in MVP**.
-- **No multi-document transactions** — the dev/test database is a standalone `mongod`. Multi-write operations use conditional atomic updates plus compensation.
-- Current-user endpoint: `GET /api/auth/me`.
-- Orders store an immutable shipping/contact snapshot; **no postalCode**.
-- Cancellation after `shipped` is **blocked** in MVP.
-- Product images: local disk `/uploads/products` only. Banner images follow the same rules under `/uploads/banners`.
-- Backend RBAC is authoritative; frontend checks are UX only. **Roles are exact** — an admin does not implicitly have the `employee` role.
-- Anonymous protected API requests return `401`; authenticated users without permission return `403`.
-- On any conflict between documents, `docs/prd.md` wins.
-
-## Runtime layout (Story 1.1 scaffold)
-
-```
-apps/api/   Express + TypeScript API (port 4005)
-apps/web/   React + Vite + TypeScript web app (port 5173, proxy /api + /uploads)
-docs/       Product and source references
-```
-
-No old DrDo2/DrDo3 application structure is copied into this scaffold; the `docs/` references above are carried over as product specifications only.
+- **Nhận diện thương hiệu duy nhất:** `Botanical Editorial` trên Tailwind CSS + Radix/shadcn-style primitives. Không còn `/admin/theme`, `Minimal Apothecary` hay `Botanical Emblem`.
+- **Biến thể 1 trục:** Mọi `Product` có tối thiểu 1 phần tử trong `variants[]`; tồn kho, giá và SKU nằm ở cấp Variant.
+- **Guest Checkout & Lookup:** `Order.userId` optional (`null` cho Guest); hỗ trợ tra cứu công khai `/orders/lookup` bằng `orderNo + shippingPhone` và khách tự hủy đơn khi `pending`.
+- **Thanh toán:** Chỉ hỗ trợ `cod` và `bank_transfer` (VietQR động đọc từ `SiteSetting`). Không có `momo_manual` và chưa tích hợp webhook/cổng thanh toán tự động ở R1.
+- **Phân quyền Thanh toán:** `employee` chỉ được xác nhận `unpaid -> paid`; chỉ `admin` được đảo ngược `paid -> unpaid`. Mọi thay đổi đều ghi `AuditLog`.
+- **Loyalty & Reviews:** Điểm Loyalty chỉ tích 1 lần khi đơn đạt **`delivered`**; hủy đơn trước `shipped` tự động hoàn `pointsRedeemed` qua `LoyaltyLedger`. Chỉ khách có đơn **`delivered`** mới được viết Review.
+- **Auth & Bảo mật:** Access JWT ngắn hạn + Refresh Token trong `HttpOnly` cookie (rotation & revoke), Forgot/Reset Password qua Email, `helmet` và rate limiting.
+- **Media & Toàn vẹn DB:** Ảnh upload lưu đĩa cục bộ (`/uploads/products`, `/uploads/banners`) qua `StorageService`, tự động nén `.webp`. Dùng conditional atomic updates + compensation (tương thích standalone `mongod` và Atlas).
+- **Exact Roles:** `admin` không mặc nhiên mang role `employee`; backend RBAC là nguồn chân lý duy nhất.

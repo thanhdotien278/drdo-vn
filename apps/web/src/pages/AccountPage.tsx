@@ -6,7 +6,7 @@ import {
   updateAddress,
 } from '../api/addresses';
 import { changePassword } from '../api/auth';
-import { ApiRequestError } from '../api/client';
+import { ApiRequestError, setAuthToken } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AddressForm } from '../components/AddressForm';
 import { useAsync } from '../hooks/useAsync';
@@ -245,7 +245,10 @@ function SecuritySection() {
 
     setSaving(true);
     try {
-      await changePassword({ currentPassword, newPassword });
+      const { data } = await changePassword({ currentPassword, newPassword });
+      if (data.token) {
+        setAuthToken(data.token);
+      }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

@@ -1,135 +1,89 @@
 # DrDo.vn Project Description
 
-## One-Line Description
+## Mô tả một dòng (One-Line Description)
 
-DrDo.vn is a Vietnamese beauty and skincare e-commerce website with a public storefront, customer checkout, and admin/employee operations dashboard.
+**DrDo.vn** là nền tảng thương mại điện tử mỹ phẩm & skincare tiếng Việt (Production Commerce Ready — Release 1), gồm storefront mobile-first cho khách vãng lai & thành viên, quy trình đặt hàng COD/VietQR động, tra cứu đơn công khai và bàn làm việc vận hành cho Employee/Admin.
 
-## What The Rebuild Should Preserve
+---
 
-- The business domain: Vietnamese skincare and beauty products.
-- The core roles: customer, employee, admin.
-- The main commerce loop: browse product -> add to cart -> checkout -> order tracking.
-- The operations loop: admin/employee login -> manage/process orders -> update inventory/payment/customer state.
-- The product data richness: Vietnamese categories, VND pricing, product images, ingredients, benefits, and usage instructions.
-- The conservative payment rule: checkout creates an unpaid order, and only Admin or Employee manual confirmation can mark it paid.
+## Chiến lược Tái cấu trúc (Trên nền `apps/` hiện tại)
 
-## What The Rebuild Should Avoid
+- **Giữ lại & chuẩn hóa:** Phần lõi backend domain trên `apps/api` (Catalog, Cart, Orders, Inventory, Loyalty ledger, Promotions, Wishlist, Reviews, Banners, Audit Log) và mô hình **exact roles** (`customer`, `employee`, `admin`).
+- **Nâng cấp mạnh cho Release 1:**
+  - Mô hình **Biến thể 1 trục** (`variants[]`: dung tích/phân loại) và bộ lọc **`skinTypes[]`**.
+  - **Guest Checkout** + tra cứu đơn công khai `/orders/lookup` + khách tự hủy đơn khi `pending`.
+  - **Thanh toán COD + VietQR động** (đối soát thủ công; siết quyền đảo `paid -> unpaid` chỉ dành cho Admin).
+  - **Đại tu toàn diện UX/UI `apps/web`** bằng Tailwind CSS + Design Tokens **`Botanical Editorial`** + Accessible Primitives (Radix/shadcn-style) kèm SEO/OpenGraph cơ bản.
+  - **Bảo mật & Vận hành:** Access JWT + Refresh Token `HttpOnly` cookie, Quên mật khẩu Email, `helmet` + rate limiting, `/admin/settings` (VietQR + phí ship/freeship), nén WebP khi upload, và thông báo async Telegram Bot + Email xác nhận đơn.
+  - **Siết chuẩn nghiệp vụ:** Tích điểm Loyalty & điều kiện viết Review chỉ mở khi đơn đạt **`delivered`**; tự động hoàn điểm đã tiêu khi hủy đơn trước `shipped`.
+- **Loại bỏ khỏi codebase hiện tại:**
+  - Bộ chuyển 3 theme (`/admin/theme`) cùng toàn bộ CSS/tài nguyên của `Minimal Apothecary` và `Botanical Emblem`.
+  - File `global.css` nguyên khối (~61KB).
+  - Phương thức thanh toán `momo_manual` (thay bằng quét VietQR trực tiếp từ app ngân hàng/MoMo).
 
-- Do not copy old code structure automatically.
-- Do not implement Phase 2 features before the MVP is stable.
-- Do not make frontend authorization the only protection.
-- Do not mark MoMo-manual or bank-transfer orders as paid without Admin or Employee manual confirmation.
-- Do not build product variants, native apps, marketplace seller tools, or complex analytics unless explicitly requested.
+---
 
-## Primary User Journeys
+## Hành trình Người dùng Chính (Primary User Journeys)
 
-### Customer Purchase Journey
+### 1. Guest Shopper (Khách vãng lai)
+1. Mở storefront trên mobile/desktop, tìm kiếm và lọc sản phẩm theo danh mục, thương hiệu, loại da (`skinTypes`), giá, tình trạng còn hàng.
+2. Xem chi tiết sản phẩm (ảnh, thành phần, công dụng, hướng dẫn sử dụng, đánh giá đã duyệt) và chọn phân loại/dung tích (`variant`).
+3. Thêm vào Cart Drawer (`localStorage`), điều chỉnh số lượng.
+4. Vào Checkout **không cần đăng nhập**, điền họ tên, SĐT, địa chỉ giao hàng (không có `postalCode`), email tùy chọn, áp mã giảm giá công khai (nếu có) và chọn `cod` hoặc `bank_transfer`.
+5. Nhận mã đơn `DRD-YYYYMMDD-NNNN`; nếu chọn chuyển khoản, quét **mã VietQR động** hiển thị ngay trên màn hình.
+6. Vào `/orders/lookup` nhập `orderNo + shippingPhone` để theo dõi trạng thái, mã vận đơn (`carrierName`, `trackingCode`) hoặc tự hủy đơn nếu đơn còn `pending`.
 
-1. Customer opens the storefront.
-2. Customer browses or searches products.
-3. Customer filters by category, brand, price, or popularity.
-4. Customer opens product detail and reviews product information.
-5. Customer adds product to cart.
-6. Customer updates cart quantity if needed.
-7. Customer chooses a saved shipping address or enters shipping/contact information.
-8. Customer selects COD, MoMo manual, or bank transfer.
-9. System creates an unpaid order with an immutable shipping/contact snapshot.
-10. Customer views order status and payment status.
+### 2. Customer (Thành viên)
+1. Đăng nhập (Guest Cart tự động gộp vào Persistent Cart) hoặc đăng ký/khôi phục mật khẩu qua Email.
+2. Lưu sản phẩm vào Wishlist, quản lý sổ địa chỉ giao hàng (hoặc lưu địa chỉ ngay lúc checkout), tự sửa hồ sơ/đổi mật khẩu.
+3. Đặt hàng với ưu đãi hạng thành viên (freeship tốt hơn giữa ngưỡng chung và ngưỡng hạng), đổi điểm Loyalty (10đ/điểm, tối đa 20% subtotal) và dùng coupon theo hạng/cá nhân.
+4. Tự hủy đơn khi đang `pending` (được tự động hoàn điểm đã tiêu).
+5. Khi đơn đạt `delivered`, nhận điểm Loyalty vào sổ cái và mở quyền viết Review cho sản phẩm đã mua.
 
-### Employee Order Journey
+### 3. Employee (Nhân viên Vận hành)
+1. Đăng nhập và lọc danh sách đơn hàng theo mã đơn, SĐT, ngày, trạng thái đơn, trạng thái thanh toán.
+2. Xử lý chuyển trạng thái `pending -> processing -> shipped` (đính kèm `carrierName` + `trackingCode`) `-> delivered`, hoặc hủy trước `shipped`.
+3. Xác nhận `unpaid -> paid` sau khi đối soát offline (không được phép đảo ngược `paid -> unpaid`).
+4. Kiểm duyệt đánh giá sản phẩm (`pending -> approved | rejected`) hoặc xóa review vi phạm.
 
-1. Employee logs in.
-2. Employee opens employee dashboard.
-3. Employee views pending/processing orders.
-4. Employee opens order detail.
-5. Employee advances status through the allowed workflow.
-6. System records audit log and inventory effects.
+### 4. Admin (Quản trị viên)
+1. Theo dõi Dashboard: đơn hàng & doanh thu hôm nay/tuần này (tính theo `paidAt`), đếm đơn theo trạng thái, cảnh báo **Variant/SKU sắp hết hàng**.
+2. Cấu hình tài khoản ngân hàng VietQR, phí ship mặc định và ngưỡng freeship chung tại `/admin/settings`.
+3. Quản lý toàn bộ Catalog (Products + `variants[]` + 1–6 ảnh WebP, Categories, Brands), Banners, Promotions/Coupons, Membership Tiers và điều chỉnh điểm Loyalty thủ công có lý do.
+4. Quản lý Customers (khóa/mở khóa thu hồi ngay phiên đăng nhập), Staff (tạo/phân quyền/bật-tắt), xử lý ngoại lệ đảo ngược `paid -> unpaid` và tra cứu Audit Log.
 
-### Admin Operations Journey
+---
 
-1. Admin logs in.
-2. Admin reviews dashboard metrics and low-stock list.
-3. Admin manages products, categories, and brands.
-4. Admin views all orders and can update status/payment.
-5. Admin manages customers and staff accounts.
-6. System records audit logs for sensitive changes.
+## Bản đồ Tính năng Release 1 vs Release 2
 
-## MVP Feature Map
+| Khu vực | Release 1 (In Scope) | Release 2 (Out of Scope R1) |
+| --- | --- | --- |
+| **Storefront & SEO** | Home, List, Detail, lọc `skinTypes`, Cart Drawer, `Botanical Editorial` (Tailwind + Primitives), dynamic OG/meta, `sitemap.xml` | Next.js SSR, blog/nội dung SEO chuyên sâu |
+| **Catalog & Kho** | Biến thể 1 trục (`variants[]`), ảnh local `/uploads` nén WebP, low-stock cấp Variant/SKU | Biến thể đa trục, đa kho, lịch sử biến động tồn kho |
+| **Auth & Security** | Access JWT + `HttpOnly` Refresh Cookie, Forgot/Reset Password Email, `helmet`, rate limiting, exact RBAC | Google OAuth, OTP SĐT, 2FA Admin |
+| **Cart & Checkout** | Guest Cart merge, Guest Checkout, sổ địa chỉ VN (không `postalCode`), `/orders/lookup`, khách tự hủy khi `pending` | Lưu nhiều giỏ hàng, mua lại 1 chạm |
+| **Payments** | `cod` + `bank_transfer` (VietQR động), đối soát tay (`paid -> unpaid` chỉ Admin) | Webhook SePay/Casso, cổng MoMo/VNPay IPN |
+| **Shipping & Returns** | Phí ship cấu hình + `carrierName`/`trackingCode` | API GHN/GHTK, đổi trả & hoàn tiền sau `shipped` |
+| **Engagement & Loyalty** | Wishlist, Reviews (đơn `delivered`, duyệt), Banners, Loyalty (tích tại `delivered`, hoàn điểm khi hủy), Promotions/Coupons | Ảnh đính kèm review, nâng/hạ hạng theo chu kỳ |
+| **Ops & Notifications** | `/admin/settings`, Telegram Bot alert (đơn mới/tự hủy), Email xác nhận đơn, Audit Log | Biểu đồ doanh thu, xuất CSV/Excel, Zalo OA/SMS |
 
-| Area | MVP Need |
-| --- | --- |
-| Storefront | Home, product list, product detail, search/filter/sort |
-| Auth | Register, login, current user, logout/block handling |
-| Cart | Persistent cart, add/update/remove, totals |
-| Addresses | Customer-owned saved shipping addresses, default address, no postal code |
-| Checkout | Saved address or inline shipping/contact form, immutable order snapshot, order creation, cart cleanup |
-| Orders | Customer order list/detail, staff/admin order management |
-| Inventory | Reserve on checkout, deduct on shipped, release/restore on cancel |
-| Admin | Dashboard metrics, product/category/brand CRUD, customer/staff/order/payment management |
-| Employee | Order list/detail/status update only |
-| Promotions | Phase 1: coupon codes, discount rules, server-side validation, Admin-only management |
-| Wishlist | Phase 1: one persistent wishlist per customer, movable into the cart |
-| Reviews | Phase 1: purchase-gated, one per product, moderated before public display |
-| Banners | Phase 1: Admin-managed home banners with a scheduled active window |
-| Loyalty | Phase 1: points accrued at shipment, ledger-derived balances, four membership tiers |
-| Payments | Manual-only MVP using `cod`, `bank_transfer`, and `momo_manual`; no gateway integration |
-| Audit | Required for operational changes |
+---
 
-## Phase Guidance
+## Ghi chú Miền Nghiệp vụ (Domain Notes)
 
-### Phase 1: Clean MVP
+- **Tiền tệ:** Việt Nam Đồng (`VND`), làm tròn số nguyên, mọi tổng tiền (`7-field totals block`) tính tại server.
+- **Danh mục Skincare thuần Việt:** Serum, Kem Dưỡng, Toner, Sữa Rửa Mặt, Mặt Nạ, Kem Chống Nắng.
+- **Dữ liệu mỹ phẩm:** Thành phần (`ingredients`), công dụng (`benefits[]`), hướng dẫn sử dụng (`usageInstructions`), loại da (`skinTypes[]`), phân loại/dung tích trên từng `variant.label`.
+- **Địa chỉ Việt Nam:** Gồm `fullName`, `phone`, `line1`, `line2?`, `ward`, `district`, `province`; **không có `postalCode`**.
 
-Build storefront, auth, cart, customer address book, checkout, order management, basic admin/employee dashboards, RBAC, inventory rules, and audit logs.
+---
 
-### Phase 2: Growth Features
+## Quyết định Kỹ thuật & Thứ tự Tài liệu Nguồn
 
-Add advanced reports, dashboard charts, export, notifications, site settings, stock history, returns/refunds, 2FA, and real payment gateway workflows.
-
-### Phase 3: Optimization
-
-Improve performance, SEO, mobile polish, PWA behavior, analytics, and operational tooling.
-
-## Domain Notes
-
-- Currency is Vietnamese dong (VND).
-- Product categories should support Vietnamese skincare terms:
-  - Serum
-  - Kem Duong
-  - Toner
-  - Sua Rua Mat
-  - Mat Na
-  - Kem Chong Nang
-- Product copy should support benefits, ingredients, and how-to-use sections.
-- Product images and logos are available under `public/` and root logo files.
-
-## Resolved Technical Decisions
-
-- Frontend: React + Vite + TypeScript.
-- Backend: Node.js + Express + TypeScript.
-- Database: MongoDB + Mongoose.
-- API style: REST.
-- Auth: secure JWT/session with backend RBAC.
-- Deployment target: DigitalOcean Droplet + PM2/Nginx, with MongoDB Atlas or managed MongoDB.
-- MVP product images: local server upload storage under `/uploads/products`, 1-6 images per product, Admin upload/replace/delete, URL/path metadata in MongoDB, storefront reads URLs normally, no S3/Cloudinary/MinIO/CDN/transformation pipeline/complex media manager.
-- MVP revenue: sum of `grandTotal` for paid non-cancelled orders by `paidAt`; delivered-only revenue is Phase 2 reporting.
-
-## Source Files For AI/BMAD
-
-Use these files in this order:
-
-1. `requirements.md` - canonical product requirements.
-2. `descriptions.md` - short project and journey summary.
-3. `erd.md` - entity/data model reference.
-4. `api-spec.md` - starting API route reference.
-5. `qa-feature-regression.md` - acceptance/regression checklist.
-6. `admin-dashboard-mvp.md` - MVP admin/employee dashboard scope.
-7. `admin-dashboard-phase-2.md` - advanced admin scope.
-8. `payment-design.md` - Phase 2 payment integration notes; do not use for MVP manual payment implementation.
-
-## Build Guidance For Future AI Agents
-
-- Start from the requirements, not from old implementation files.
-- Keep the first implementation boring and small.
-- Backend RBAC, order status rules, stock changes, and payment state are the highest-risk areas.
-- Prefer one clear API contract and one clear data model over compatibility with old repo quirks.
-- Verify each completed slice with the smallest reliable test: API smoke check for backend logic, browser check for user flows.
+- **Stack:** React 18 + Vite 6 + TypeScript + Tailwind CSS + Radix/shadcn-style primitives; Node.js + Express + TypeScript + MongoDB/Mongoose + Zod; REST API; DigitalOcean Droplet + Nginx/PM2 + MongoDB Atlas.
+- **Thứ tự ưu tiên tài liệu nguồn:**
+  1. `docs/prd.md` — Quy chuẩn sản phẩm cao nhất (Single Source of Truth).
+  2. `docs/requirements.md` — Đặc tả yêu cầu chức năng & phi chức năng (`FR-01` → `FR-19`).
+  3. `docs/descriptions.md` — Tóm lược dự án & hành trình người dùng.
+  4. `docs/epics.md` — Kế hoạch tái cấu trúc & triển khai theo Waves (Wave 0 → Wave 5).
+  5. Các tài liệu kỹ thuật (`docs/erd.md`, `docs/api-spec.md`, `docs/admin-dashboard-mvp.md`, `docs/qa-feature-regression.md`, `docs/source-contract.md`) được đồng bộ ở **Wave 0** theo 4 tài liệu chuẩn trên.

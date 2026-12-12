@@ -11,6 +11,7 @@ import {
   type PageMeta,
 } from '../../utils/pagination.js';
 import { parseInput } from '../../utils/validate.js';
+import { revokeAllUserSessions } from '../auth/auth.service.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
 import { toOrderListItemDto, type OrderListItemDto } from '../orders/order.dto.js';
 import { toAdminCustomerDto, type AdminCustomerDto } from './admin.dto.js';
@@ -107,6 +108,10 @@ export async function setAdminCustomerStatus(
   const previousStatus = user.status;
   user.status = data.status;
   await user.save();
+
+  if (data.status !== 'active') {
+    await revokeAllUserSessions(String(user._id));
+  }
 
   await recordAudit({
     actor,

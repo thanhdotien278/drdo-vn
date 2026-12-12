@@ -83,7 +83,8 @@ export function LoginPage() {
         </form>
 
         <p className="auth-card__footer">
-          Chưa có tài khoản? <Link to="/register">Đăng ký ngay</Link>
+          <Link to="/forgot-password">Quên mật khẩu?</Link> · Chưa có tài khoản?{' '}
+          <Link to="/register">Đăng ký ngay</Link>
         </p>
       </div>
     </div>

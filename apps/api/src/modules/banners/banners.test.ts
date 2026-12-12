@@ -122,6 +122,10 @@ before(async () => {
 
 after(async () => {
   const { disconnectDatabase } = await import('../../db/connect.js');
+  const { BannerModel } = await import('../../models/Banner.js');
+  const { removeUploadFile } = await import('../../utils/uploads.js');
+  const banners = await BannerModel.find({}).select('imageUrl').exec();
+  await Promise.all(banners.map((banner) => removeUploadFile('banners', banner.imageUrl)));
   server.close();
   await disconnectDatabase();
 });

@@ -1,16 +1,37 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import sharp from 'sharp';
+import { ApiError } from './apiError.js';
 import { slugify } from './slug.js';
 
 export const UPLOADS_ROOT = path.resolve(process.cwd(), 'uploads');
 
 /**
- * Upload areas served under `/uploads/<area>`. Extend as later epics
- * (banners in 7.5, etc.) need storage.
+ * Upload areas served under `/uploads/<area>`.
  */
 export const UPLOAD_AREAS = ['products', 'banners'] as const;
 export type UploadArea = (typeof UPLOAD_AREAS)[number];
+
+const AREA_DIMENSIONS: Record<UploadArea, { width: number; height: number }> = {
+  products: { width: 1200, height: 1200 },
+  banners: { width: 1920, height: 960 },
+};
+
+export interface UploadImageInput {
+  buffer: Buffer;
+  originalname: string;
+}
+
+export interface StoredImageResult {
+  fileName: string;
+  url: string;
+}
+
+export interface StorageService {
+  saveImage(area: UploadArea, file: UploadImageInput): Promise<StoredImageResult>;
+  removeImage(area: UploadArea, fileNameOrUrl: string): Promise<void>;
+}
 
 export function uploadsDir(area: UploadArea): string {
   return path.join(UPLOADS_ROOT, area);
@@ -29,9 +50,10 @@ export async function ensureUploadsDir(area: UploadArea): Promise<string> {
 /**
  * Collision-safe stored file name: timestamp + random suffix + slugged base.
  */
-export function safeUploadFileName(originalName: string): string {
-  const ext = path.extname(originalName).toLowerCase();
-  const base = slugify(path.basename(originalName, ext)) || 'image';
+export function safeUploadFileName(originalName: string, forcedExt?: string): string {
+  const rawExt = path.extname(originalName).toLowerCase();
+  const ext = forcedExt ?? rawExt;
+  const base = slugify(path.basename(originalName, rawExt)) || 'image';
   return `${Date.now()}-${randomUUID().slice(0, 8)}-${base}${ext}`;
 }
 
@@ -44,3 +66,39 @@ export async function removeUploadFile(area: UploadArea, fileName: string): Prom
   const filePath = path.join(uploadsDir(area), path.basename(fileName));
   await unlink(filePath).catch(() => undefined);
 }
+
+async function optimizeToWebp(area: UploadArea, buffer: Buffer): Promise<Buffer> {
+  const bounds = AREA_DIMENSIONS[area];
+  try {
+    return await sharp(buffer)
+      .rotate()
+      .resize({
+        width: bounds.width,
+        height: bounds.height,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({ quality: 82 })
+      .toBuffer();
+  } catch {
+    throw new ApiError(400, 'INVALID_IMAGE_FILE', 'Tệp ảnh không hợp lệ hoặc bị hỏng');
+  }
+}
+
+export const localStorageService: StorageService = {
+  async saveImage(area, file) {
+    const webpBuffer = await optimizeToWebp(area, file.buffer);
+    const dir = await ensureUploadsDir(area);
+    const fileName = safeUploadFileName(file.originalname, '.webp');
+    await writeFile(path.join(dir, fileName), webpBuffer);
+    return {
+      fileName,
+      url: publicUploadUrl(area, fileName),
+    };
+  },
+  async removeImage(area, fileNameOrUrl) {
+    await removeUploadFile(area, fileNameOrUrl);
+  },
+};
+
+export const storageService: StorageService = localStorageService;

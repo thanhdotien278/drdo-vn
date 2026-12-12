@@ -1,4 +1,3 @@
-import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Types } from 'mongoose';
 import { z } from 'zod';
@@ -13,12 +12,7 @@ import {
   type PageMeta,
 } from '../../utils/pagination.js';
 import { slugify } from '../../utils/slug.js';
-import {
-  ensureUploadsDir,
-  publicUploadUrl,
-  removeUploadFile,
-  safeUploadFileName,
-} from '../../utils/uploads.js';
+import { storageService } from '../../utils/uploads.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
 import { toAdminProductDto, type AdminProductDto } from './admin.dto.js';
@@ -343,10 +337,8 @@ function findImageIndex(product: ProductDocument, imageId: string): number {
 }
 
 async function persistImage(file: Express.Multer.File): Promise<string> {
-  const dir = await ensureUploadsDir('products');
-  const fileName = safeUploadFileName(file.originalname);
-  await writeFile(path.join(dir, fileName), file.buffer);
-  return fileName;
+  const saved = await storageService.saveImage('products', file);
+  return saved.url;
 }
 
 export async function addProductImages(
@@ -373,17 +365,21 @@ export async function addProductImages(
   }
 
   const addedUrls: string[] = [];
-  for (const file of uploads) {
-    const fileName = await persistImage(file);
-    const url = publicUploadUrl('products', fileName);
-    addedUrls.push(url);
-    product.images.push({
-      url,
-      alt: alt ?? product.name,
-      isPrimary: product.images.length === 0,
-    });
+  try {
+    for (const file of uploads) {
+      const url = await persistImage(file);
+      addedUrls.push(url);
+      product.images.push({
+        url,
+        alt: alt ?? product.name,
+        isPrimary: product.images.length === 0,
+      });
+    }
+    await product.save();
+  } catch (error) {
+    await Promise.all(addedUrls.map((url) => storageService.removeImage('products', url)));
+    throw error;
   }
-  await product.save();
 
   await recordAudit({
     actor,
@@ -412,10 +408,9 @@ export async function replaceProductImage(
   }
 
   const previousUrl = product.images[index].url;
-  const fileName = await persistImage(file);
-  product.images[index].url = publicUploadUrl('products', fileName);
+  product.images[index].url = await persistImage(file);
   await product.save();
-  await removeUploadFile('products', imageFileName(previousUrl));
+  await storageService.removeImage('products', previousUrl);
 
   await recordAudit({
     actor,
@@ -445,7 +440,7 @@ export async function deleteProductImage(
     product.images[0].isPrimary = true;
   }
   await product.save();
-  await removeUploadFile('products', imageFileName(removed.url));
+  await storageService.removeImage('products', removed.url);
 
   await recordAudit({
     actor,

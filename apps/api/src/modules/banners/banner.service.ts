@@ -1,16 +1,9 @@
-import { writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { BannerModel, type BannerDocument } from '../../models/Banner.js';
 import { ApiError } from '../../utils/apiError.js';
 import { buildPageMeta, paginationQuerySchema, skipForPage, type PageMeta } from '../../utils/pagination.js';
-import {
-  ensureUploadsDir,
-  publicUploadUrl,
-  removeUploadFile,
-  safeUploadFileName,
-} from '../../utils/uploads.js';
+import { storageService } from '../../utils/uploads.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
 import { toAdminBannerDto, toPublicBannerDto, type AdminBannerDto, type PublicBannerDto } from './banner.dto.js';
@@ -126,10 +119,8 @@ async function findBanner(id: string): Promise<BannerDocument> {
 }
 
 async function persistBannerImage(file: Express.Multer.File): Promise<string> {
-  const dir = await ensureUploadsDir('banners');
-  const fileName = safeUploadFileName(file.originalname);
-  await writeFile(path.join(dir, fileName), file.buffer);
-  return publicUploadUrl('banners', fileName);
+  const saved = await storageService.saveImage('banners', file);
+  return saved.url;
 }
 
 export async function createAdminBanner(
@@ -205,7 +196,7 @@ export async function updateAdminBanner(
     banner.imageUrl = await persistBannerImage(file);
     previousValue.imageUrl = previousUrl;
     nextValue.imageUrl = banner.imageUrl;
-    await removeUploadFile('banners', path.basename(previousUrl));
+    await storageService.removeImage('banners', previousUrl);
   }
 
   if (Object.keys(nextValue).length === 0) {

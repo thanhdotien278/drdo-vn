@@ -8,8 +8,6 @@ import {
 import { Link, NavLink, Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
-import { useTheme } from '../theme/ThemeContext';
-import { getShopThemeMeta } from '../theme/themes';
 import type { AuthUser } from '../types/auth';
 import { ACCOUNT_NAV_ITEMS, type AccountNavIcon } from './accountNav';
 import { BrandLogo } from './BrandLogo';
@@ -264,9 +262,6 @@ function AuthActions() {
 }
 
 export function Layout() {
-  const { activeTheme } = useTheme();
-  const activeThemeMeta = getShopThemeMeta(activeTheme);
-
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -297,7 +292,7 @@ export function Layout() {
       <footer className="site-footer">
         <div className="container site-footer__inner">
           <div className="site-footer__brand">
-            <BrandLogo surface={activeThemeMeta.footerDark ? 'dark' : 'light'} size="footer" />
+            <BrandLogo surface="light" size="footer" />
             <p className="site-footer__tagline">
               Làn da khỏe đẹp hơn.
               <br />

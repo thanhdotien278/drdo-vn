@@ -9,11 +9,11 @@ const TEST_MONGO_URI =
 
 let server: Server;
 let baseUrl: string;
-const PASSWORD = 'Password123!';
-
 let adminToken = '';
 let employeeToken = '';
 let customerToken = '';
+
+const PASSWORD = 'Password123!';
 
 async function api(
   method: string,
@@ -49,100 +49,119 @@ before(async () => {
 
   await connectDatabase(TEST_MONGO_URI);
   await Promise.all([
-    UserModel.deleteMany({}),
-    SiteSettingModel.deleteMany({}),
-    AuditLogModel.deleteMany({}),
+    UserModel.deleteMany({}).exec(),
+    SiteSettingModel.deleteMany({}).exec(),
+    AuditLogModel.deleteMany({}).exec(),
   ]);
 
   const passwordHash = await hashPassword(PASSWORD);
   await UserModel.create([
-    { email: 'admin@settings.dev', passwordHash, fullName: 'Admin Theme', roles: ['admin'], status: 'active' },
-    { email: 'staff@settings.dev', passwordHash, fullName: 'Staff Theme', roles: ['employee'], status: 'active' },
-    { email: 'cust@settings.dev', passwordHash, fullName: 'Customer Theme', roles: ['customer'], status: 'active' },
+    {
+      email: 'admin-settings@test.dev',
+      passwordHash,
+      fullName: 'Admin Settings',
+      roles: ['admin'],
+      status: 'active',
+    },
+    {
+      email: 'employee-settings@test.dev',
+      passwordHash,
+      fullName: 'Employee Settings',
+      roles: ['employee'],
+      status: 'active',
+    },
+    {
+      email: 'customer-settings@test.dev',
+      passwordHash,
+      fullName: 'Customer Settings',
+      roles: ['customer'],
+      status: 'active',
+    },
   ]);
 
-  const app = createApp();
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, '127.0.0.1', () => {
-      const addr = server.address() as AddressInfo;
-      baseUrl = `http://127.0.0.1:${addr.port}`;
-      resolve();
-    });
-  });
+  server = createApp().listen(0);
+  const { port } = server.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${port}`;
 
-  [adminToken, employeeToken, customerToken] = await Promise.all([
-    login('admin@settings.dev'),
-    login('staff@settings.dev'),
-    login('cust@settings.dev'),
-  ]);
+  adminToken = await login('admin-settings@test.dev');
+  employeeToken = await login('employee-settings@test.dev');
+  customerToken = await login('customer-settings@test.dev');
 });
 
 after(async () => {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  const mongoose = await import('mongoose');
-  await mongoose.default.disconnect();
+  const { disconnectDatabase } = await import('../../db/connect.js');
+  server.close();
+  await disconnectDatabase();
 });
 
-test('GET /api/settings/theme defaults to botanical-editorial before any admin update', async () => {
-  const res = await api('GET', '/api/settings/theme');
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { theme: 'botanical-editorial', updatedAt: null });
-});
-
-test('PATCH /api/admin/settings/theme enforces admin role and validates theme id', async () => {
-  const unauth = await api('PATCH', '/api/admin/settings/theme', { body: { theme: 'minimal-apothecary' } });
-  assert.equal(unauth.status, 401);
-
-  const custRes = await api('PATCH', '/api/admin/settings/theme', {
-    token: customerToken,
-    body: { theme: 'minimal-apothecary' },
-  });
-  assert.equal(custRes.status, 403);
-
-  const empRes = await api('PATCH', '/api/admin/settings/theme', {
-    token: employeeToken,
-    body: { theme: 'minimal-apothecary' },
-  });
-  assert.equal(empRes.status, 403);
-
-  const invalidRes = await api('PATCH', '/api/admin/settings/theme', {
-    token: adminToken,
-    body: { theme: 'neon-invalid' },
-  });
-  assert.equal(invalidRes.status, 400);
-});
-
-test('admin updates shop-wide theme, public endpoint reflects it, and audit log is recorded', async () => {
-  const patchRes = await api('PATCH', '/api/admin/settings/theme', {
-    token: adminToken,
-    body: { theme: 'botanical-emblem' },
-  });
-  assert.equal(patchRes.status, 200);
-  const updated = patchRes.body.data as { theme: string; updatedAt: string | null };
-  assert.equal(updated.theme, 'botanical-emblem');
-  assert.ok(typeof updated.updatedAt === 'string' && updated.updatedAt.length > 0);
-
-  const publicRes = await api('GET', '/api/settings/theme');
+test('GET /api/settings/public returns safe defaults and legacy /settings/theme returns 404', async () => {
+  const publicRes = await api('GET', '/api/settings/public');
   assert.equal(publicRes.status, 200);
-  assert.equal((publicRes.body.data as { theme: string }).theme, 'botanical-emblem');
+  const data = publicRes.body.data as {
+    vietqr: { bankCode: string; accountNumber: string; accountName: string };
+    shipping: { defaultFee: number; freeShippingThreshold: number | null };
+  };
+  assert.deepEqual(data.vietqr, { bankCode: '', accountNumber: '', accountName: '' });
+  assert.deepEqual(data.shipping, { defaultFee: 30_000, freeShippingThreshold: null });
 
-  const { AuditLogModel } = await import('../../models/AuditLog.js');
-  const logs = await AuditLogModel.find({ action: 'settings.theme_update' }).lean();
-  assert.equal(logs.length, 1);
-  assert.equal(logs[0].entityType, 'site_setting');
-  assert.deepEqual(logs[0].previousValue, { theme: 'botanical-editorial' });
-  assert.deepEqual(logs[0].nextValue, { theme: 'botanical-emblem' });
+  const legacy = await api('GET', '/api/settings/theme');
+  assert.equal(legacy.status, 404);
 });
 
-test('GET /api/settings/theme normalizes legacy theme values safely to botanical-editorial', async () => {
-  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
-  await SiteSettingModel.collection.updateOne(
-    { key: 'default' },
-    { $set: { theme: 'botanical' } },
-    { upsert: true },
+test('GET and PATCH /api/admin/settings enforce admin RBAC, validate input, and write AuditLog', async () => {
+  assert.equal((await api('GET', '/api/admin/settings')).status, 401);
+  assert.equal((await api('GET', '/api/admin/settings', { token: customerToken })).status, 403);
+  assert.equal((await api('GET', '/api/admin/settings', { token: employeeToken })).status, 403);
+  assert.equal(
+    (
+      await api('PATCH', '/api/admin/settings', {
+        token: employeeToken,
+        body: { shipping: { defaultFee: 25_000 } },
+      })
+    ).status,
+    403,
   );
 
-  const res = await api('GET', '/api/settings/theme');
-  assert.equal(res.status, 200);
-  assert.equal((res.body.data as { theme: string }).theme, 'botanical-editorial');
+  const invalid = await api('PATCH', '/api/admin/settings', {
+    token: adminToken,
+    body: { shipping: { defaultFee: -5000 } },
+  });
+  assert.equal(invalid.status, 400);
+
+  const updated = await api('PATCH', '/api/admin/settings', {
+    token: adminToken,
+    body: {
+      vietqr: {
+        bankCode: 'VCB',
+        accountNumber: '1234567890',
+        accountName: 'CONG TY DRDO',
+      },
+      shipping: {
+        defaultFee: 25_000,
+        freeShippingThreshold: 400_000,
+      },
+    },
+  });
+  assert.equal(updated.status, 200);
+  const data = updated.body.data as {
+    vietqr: { bankCode: string; accountNumber: string; accountName: string };
+    shipping: { defaultFee: number; freeShippingThreshold: number | null };
+  };
+  assert.deepEqual(data.vietqr, {
+    bankCode: 'VCB',
+    accountNumber: '1234567890',
+    accountName: 'CONG TY DRDO',
+  });
+  assert.deepEqual(data.shipping, { defaultFee: 25_000, freeShippingThreshold: 400_000 });
+
+  const publicAfter = await api('GET', '/api/settings/public');
+  assert.equal(publicAfter.status, 200);
+  assert.deepEqual(
+    (publicAfter.body.data as { shipping: { defaultFee: number } }).shipping.defaultFee,
+    25_000,
+  );
+
+  const { AuditLogModel } = await import('../../models/AuditLog.js');
+  const log = await AuditLogModel.findOne({ action: 'settings.update' }).lean();
+  assert.ok(log, 'AuditLog entry should be written for settings.update');
 });

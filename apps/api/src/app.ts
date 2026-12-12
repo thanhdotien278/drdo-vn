@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
+import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
@@ -23,7 +24,18 @@ import { UPLOADS_ROOT } from './utils/uploads.js';
 export function createApp(): Express {
   const app = express();
 
-  app.use(cors({ origin: env.corsOrigin.split(',').map((origin) => origin.trim()) }));
+  app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+  app.use(
+    cors({
+      origin: env.corsOrigin.split(',').map((origin) => origin.trim()),
+      credentials: true,
+    }),
+  );
   app.use(express.json());
   if (env.nodeEnv !== 'test') {
     app.use(morgan('dev'));

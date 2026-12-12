@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { getAuthUser, requireAuth } from '../../middleware/requireAuth.js';
+import { orderCreateRateLimiter } from '../../middleware/rateLimit.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { checkout, getOrderDetail, listOrders, previewOrder } from './order.service.js';
@@ -15,6 +16,7 @@ orderRouter.use('/orders', requireAuth, requireRole('customer'));
 
 orderRouter.post(
   '/orders',
+  orderCreateRateLimiter,
   asyncHandler(async (req, res) => {
     res.status(201).json({ data: await checkout(getAuthUser(req), req.body) });
   }),

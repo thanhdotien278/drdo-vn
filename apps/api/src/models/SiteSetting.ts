@@ -1,24 +1,15 @@
 import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
 
-export const SHOP_THEME_IDS = [
-  'botanical-editorial',
-  'minimal-apothecary',
-  'botanical-emblem',
-] as const;
-
-export type ShopThemeId = (typeof SHOP_THEME_IDS)[number];
-
-export const DEFAULT_SHOP_THEME: ShopThemeId = 'botanical-editorial';
+export const DEFAULT_SHIPPING_FEE_VND = 30_000;
 
 const siteSettingSchema = new Schema(
   {
     key: { type: String, required: true, unique: true, default: 'default' },
-    theme: {
-      type: String,
-      enum: SHOP_THEME_IDS,
-      required: true,
-      default: DEFAULT_SHOP_THEME,
-    },
+    vietqrBankCode: { type: String, default: '', trim: true, maxlength: 32 },
+    vietqrAccountNumber: { type: String, default: '', trim: true, maxlength: 40 },
+    vietqrAccountName: { type: String, default: '', trim: true, maxlength: 120 },
+    defaultShippingFee: { type: Number, required: true, min: 0, default: DEFAULT_SHIPPING_FEE_VND },
+    freeShippingThreshold: { type: Number, default: null, min: 0 },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true },

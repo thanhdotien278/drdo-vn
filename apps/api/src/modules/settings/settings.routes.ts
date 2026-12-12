@@ -2,14 +2,14 @@ import { Router } from 'express';
 import { requireAuth } from '../../middleware/requireAuth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { getShopTheme, updateShopTheme } from './settings.service.js';
+import { getShopSettings, updateShopSettings } from './settings.service.js';
 
 export const publicSettingsRouter = Router();
 
 publicSettingsRouter.get(
-  '/settings/theme',
+  '/settings/public',
   asyncHandler(async (_req, res) => {
-    res.json({ data: await getShopTheme() });
+    res.json({ data: await getShopSettings() });
   }),
 );
 
@@ -23,9 +23,16 @@ const actor = (req: { authUser?: { id: string; fullName: string } }) => ({
   label: req.authUser!.fullName,
 });
 
+adminSettingsRouter.get(
+  '/settings',
+  asyncHandler(async (_req, res) => {
+    res.json({ data: await getShopSettings() });
+  }),
+);
+
 adminSettingsRouter.patch(
-  '/settings/theme',
+  '/settings',
   asyncHandler(async (req, res) => {
-    res.json({ data: await updateShopTheme(req.body, actor(req)) });
+    res.json({ data: await updateShopSettings(req.body, actor(req)) });
   }),
 );

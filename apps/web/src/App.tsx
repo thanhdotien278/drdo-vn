@@ -19,12 +19,13 @@ import { AdminProductsPage } from './pages/admin/AdminProductsPage';
 import { AdminReviewsPage } from './pages/admin/AdminReviewsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminTaxonomyPage } from './pages/admin/AdminTaxonomyPage';
-import { AdminThemePage } from './pages/admin/AdminThemePage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { CartPage } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { EmployeeOrderDetailPage } from './pages/EmployeeOrderDetailPage';
 import { EmployeeOrdersPage } from './pages/EmployeeOrdersPage';
 import { EmployeeReviewsPage } from './pages/EmployeeReviewsPage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
@@ -34,6 +35,7 @@ import { OrdersPage } from './pages/OrdersPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ProductListPage } from './pages/ProductListPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { WishlistPage } from './pages/WishlistPage';
 
 export function App() {
@@ -113,11 +115,13 @@ export function App() {
           <Route path="loyalty" element={<AdminLoyaltyTiersPage />} />
           <Route path="promotions" element={<AdminPromotionsPage />} />
           <Route path="coupons" element={<AdminCouponsPage />} />
-          <Route path="theme" element={<AdminThemePage />} />
+          <Route path="settings" element={<AdminSettingsPage />} />
           <Route path="staff" element={<AdminStaffPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />
         <Route path="register" element={<RegisterPage />} />
+        <Route path="forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

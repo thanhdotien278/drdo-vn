@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UserModel, type UserDocument, type UserRole } from '../../models/User.js';
 import { ApiError } from '../../utils/apiError.js';
 import { parseInput } from '../../utils/validate.js';
+import { revokeAllUserSessions } from '../auth/auth.service.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
 import { hashPassword } from '../auth/password.js';
 import { toAdminStaffDto, type AdminStaffDto } from './admin.dto.js';
@@ -147,6 +148,10 @@ export async function setAdminStaffStatus(
   const previousStatus = user.status;
   user.status = data.status;
   await user.save();
+
+  if (data.status !== 'active') {
+    await revokeAllUserSessions(String(user._id));
+  }
 
   await recordAudit({
     actor,

@@ -1,29 +1,84 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { getAuthUser, requireAuth } from '../../middleware/requireAuth.js';
+import { authRateLimiter } from '../../middleware/rateLimit.js';
 import { ApiError } from '../../utils/apiError.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import {
   changePassword,
   getUserById,
   loginWithPassword,
+  refreshAuthSession,
   registerCustomer,
+  requestPasswordReset,
+  resetPassword,
+  revokeRefreshSession,
   updateProfile,
+  type SessionMeta,
 } from './auth.service.js';
+import { clearRefreshCookie, parseRefreshCookie, setRefreshCookie } from './cookies.js';
 
 export const authRouter = Router();
 
+function sessionMeta(req: Request): SessionMeta {
+  return {
+    userAgent: req.get('user-agent') ?? '',
+    ip: req.ip ?? '',
+  };
+}
+
 authRouter.post(
   '/auth/register',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
-    const result = await registerCustomer(req.body);
-    res.status(201).json({ data: result });
+    const result = await registerCustomer(req.body, sessionMeta(req));
+    setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
+    res.status(201).json({ data: { token: result.token, user: result.user } });
   }),
 );
 
 authRouter.post(
   '/auth/login',
+  authRateLimiter,
   asyncHandler(async (req, res) => {
-    res.json({ data: await loginWithPassword(req.body) });
+    const result = await loginWithPassword(req.body, sessionMeta(req));
+    setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
+    res.json({ data: { token: result.token, user: result.user } });
+  }),
+);
+
+authRouter.post(
+  '/auth/refresh',
+  asyncHandler(async (req, res) => {
+    try {
+      const rawToken = parseRefreshCookie(req);
+      const result = await refreshAuthSession(rawToken, sessionMeta(req));
+      setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
+      res.json({ data: { token: result.token, user: result.user } });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        clearRefreshCookie(res);
+      }
+      throw error;
+    }
+  }),
+);
+
+authRouter.post(
+  '/auth/forgot-password',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    await requestPasswordReset(req.body);
+    res.json({ data: { ok: true } });
+  }),
+);
+
+authRouter.post(
+  '/auth/reset-password',
+  authRateLimiter,
+  asyncHandler(async (req, res) => {
+    await resetPassword(req.body);
+    clearRefreshCookie(res);
+    res.json({ data: { ok: true } });
   }),
 );
 
@@ -51,16 +106,17 @@ authRouter.patch(
   '/auth/password',
   requireAuth,
   asyncHandler(async (req, res) => {
-    await changePassword(getAuthUser(req).id, req.body);
-    res.json({ data: { ok: true } });
+    const result = await changePassword(getAuthUser(req).id, req.body, sessionMeta(req));
+    setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
+    res.json({ data: { ok: true, token: result.token } });
   }),
 );
 
-/**
- * Bearer tokens are stateless, so logout is a client-side discard. The
- * endpoint exists so clients have a stable call if a session store is added
- * later; today it only confirms the request was authenticated.
- */
-authRouter.post('/auth/logout', requireAuth, (_req, res) => {
-  res.json({ data: { ok: true } });
-});
+authRouter.post(
+  '/auth/logout',
+  asyncHandler(async (req, res) => {
+    await revokeRefreshSession(parseRefreshCookie(req));
+    clearRefreshCookie(res);
+    res.json({ data: { ok: true } });
+  }),
+);

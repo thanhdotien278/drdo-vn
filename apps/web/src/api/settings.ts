@@ -1,17 +1,40 @@
 import { apiGet, apiRequest } from './client';
-import type { ShopThemeId } from '../theme/themes';
 
-export interface ShopThemeSetting {
-  theme: ShopThemeId;
+export interface ShopSettings {
+  vietqr: {
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+  };
+  shipping: {
+    defaultFee: number;
+    freeShippingThreshold: number | null;
+  };
   updatedAt: string | null;
 }
 
-export function fetchShopTheme(): Promise<{ data: ShopThemeSetting }> {
-  return apiGet<ShopThemeSetting>('/settings/theme');
+export interface UpdateShopSettingsInput {
+  vietqr?: {
+    bankCode?: string;
+    accountNumber?: string;
+    accountName?: string;
+  };
+  shipping?: {
+    defaultFee?: number;
+    freeShippingThreshold?: number | null;
+  };
 }
 
-export function updateShopTheme(theme: ShopThemeId): Promise<{ data: ShopThemeSetting }> {
-  return apiRequest<ShopThemeSetting>('PATCH', '/admin/settings/theme', {
-    body: { theme },
-  });
+export function fetchPublicSettings(): Promise<{ data: ShopSettings }> {
+  return apiGet<ShopSettings>('/settings/public');
+}
+
+export function fetchAdminSettings(): Promise<{ data: ShopSettings }> {
+  return apiGet<ShopSettings>('/admin/settings');
+}
+
+export function updateAdminSettings(
+  input: UpdateShopSettingsInput,
+): Promise<{ data: ShopSettings }> {
+  return apiRequest<ShopSettings>('PATCH', '/admin/settings', { body: input });
 }

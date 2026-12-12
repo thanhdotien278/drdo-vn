@@ -1,17 +1,22 @@
 const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL ?? '/api';
 
-const TOKEN_STORAGE_KEY = 'drdo.auth.token';
+/**
+ * Access token lives in memory only; persistent login across reloads is
+ * restored via the `HttpOnly` refresh cookie (`POST /api/auth/refresh`).
+ */
+let accessToken: string | null = null;
+let refreshInFlight: Promise<{ token: string; user: unknown } | null> | null = null;
 
 export function getAuthToken(): string | null {
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  return accessToken;
 }
 
 export function setAuthToken(token: string): void {
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  accessToken = token;
 }
 
 export function clearAuthToken(): void {
-  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  accessToken = null;
 }
 
 export class ApiRequestError extends Error {
@@ -36,6 +41,60 @@ interface ApiRequestOptions {
   body?: unknown;
 }
 
+const SKIP_REFRESH_PATHS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/password',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+]);
+
+/**
+ * Deduplicated refresh call shared between AuthProvider startup (including
+ * React StrictMode double-mount) and automatic 401 retry.
+ */
+export async function refreshSessionRequest<TUser = unknown>(): Promise<{
+  token: string;
+  user: TUser;
+} | null> {
+  if (refreshInFlight) {
+    return refreshInFlight as Promise<{ token: string; user: TUser } | null>;
+  }
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) {
+        clearAuthToken();
+        return null;
+      }
+      const payload = (await response.json().catch(() => null)) as ApiEnvelope<{
+        token: string;
+        user: TUser;
+      }> | null;
+      const nextToken = payload?.data?.token ?? null;
+      const user = payload?.data?.user;
+      if (!nextToken || !user) {
+        clearAuthToken();
+        return null;
+      }
+      setAuthToken(nextToken);
+      return { token: nextToken, user };
+    } catch {
+      clearAuthToken();
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight as Promise<{ token: string; user: TUser } | null>;
+}
+
 export async function apiRequest<T>(
   method: string,
   path: string,
@@ -48,16 +107,26 @@ export async function apiRequest<T>(
     }
   }
 
-  const token = getAuthToken();
-  const response = await fetch(url.toString(), {
-    method,
-    headers: {
-      Accept: 'application/json',
-      ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const send = (token: string | null) =>
+    fetch(url.toString(), {
+      method,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+
+  let response = await send(getAuthToken());
+  if (response.status === 401 && !SKIP_REFRESH_PATHS.has(path)) {
+    const refreshed = await refreshSessionRequest();
+    if (refreshed) {
+      response = await send(refreshed.token);
+    }
+  }
+
   const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
 
   if (!response.ok) {
@@ -90,15 +159,25 @@ export async function apiUpload<T>(
   path: string,
   formData: FormData,
 ): Promise<{ data: T }> {
-  const token = getAuthToken();
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers: {
-      Accept: 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: formData,
-  });
+  const send = (token: string | null) =>
+    fetch(`${API_BASE_URL}${path}`, {
+      method,
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+
+  let response = await send(getAuthToken());
+  if (response.status === 401) {
+    const refreshed = await refreshSessionRequest();
+    if (refreshed) {
+      response = await send(refreshed.token);
+    }
+  }
+
   const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
 
   if (!response.ok) {

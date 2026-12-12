@@ -1,424 +1,233 @@
-# DrDo.vn Requirements
-
-## 1. Product Summary
-
-DrDo.vn is a Vietnamese beauty and skincare e-commerce website. The rebuild should keep the useful product scope from DrDo2, but start clean: simple architecture, clear role boundaries, and no dependency on old implementation details.
-
-Primary goal: let customers discover skincare products, buy them through a cart and checkout flow, and let staff/admins operate catalog, orders, inventory, customers, and manual payment status.
-
-Target market: Vietnamese skincare and beauty buyers, especially users shopping on mobile.
-
-## 2. Source Assumptions
-
-- Existing docs describe the desired product, not a strict implementation contract.
-- `api-spec.md` and `erd.md` are useful references for API/data shape.
-- Sprint docs separate MVP operations from later advanced features. Use MVP first.
-- Payment integration is Phase 2: checkout creates unpaid orders, and MVP payment status changes are manual only.
-- Old repo paths, scripts, and tooling notes are reference only. Do not copy old code structure blindly.
-
-## 3. Users And Roles
-
-### Customer
-
-Customers can browse products, manage cart, checkout, track orders, and manage supported profile data.
-
-### Employee
-
-Employees operate daily order workflows. They can view orders, view customer/shipping information needed for fulfillment, update order status, and handle inventory-related order effects. They should not manage product catalog, users, promotions, or reports unless later expanded.
-
-### Admin
-
-Admins manage the business. They have full MVP access to catalog, orders, customers, staff, manual payment status, dashboard metrics, and audit logs.
-
-## 4. MVP Scope
-
-Build these first:
-
-- Public storefront: home, product listing, search/filter/sort, product detail.
-- Authentication: register, login, current profile, logout.
-- Customer commerce: persistent cart, checkout, order creation, order history/detail.
-- Customer address book: customers can manage their own saved shipping addresses and use them at checkout.
-- Manual payment state: `cod`, `bank_transfer`, and `momo_manual` selectable as payment method labels; every new order starts as `paymentStatus=unpaid`.
-- Product images: local server uploads under `/uploads/products`, with URL/path metadata stored on products.
-- Employee dashboard: order list/detail and valid status transitions.
-- Admin dashboard: core metrics, product/category/brand management, customer view/blocking, staff management, order/payment management.
-- RBAC enforced on backend APIs.
-- Audit log for operational changes.
-- Seed/demo data for Vietnamese skincare products, roles, and orders.
-
-## 5. Out Of Scope For MVP
-
-- Native mobile app.
-- Marketplace with third-party sellers.
-- Product variants/SKU matrix.
-- Complex warehouse/multi-location inventory.
-- Full accounting integration.
-- Advanced analytics, export scheduling, saved filters, and bulk admin workflows.
-- 2FA, unless admin security becomes a launch requirement.
-- Real MoMo gateway, bank gateway, IPN/callback, and automatic payment verification.
-- Returns, refunds, and reversal after shipment.
-
-## 6. Functional Requirements
-
-### FR-01 Authentication And Session
-
-- FR-01.1 Customers can register with required identity fields.
-- FR-01.2 All roles can log in using a secure credential flow.
-- FR-01.3 Authenticated users can fetch their current profile from `GET /auth/me`.
-- FR-01.4 Blocked users cannot log in or use protected APIs.
-- FR-01.5 Protected pages redirect anonymous users to login.
-- FR-01.6 Protected APIs return `401` for unauthenticated users.
-
-### FR-02 Role-Based Access Control
-
-- FR-02.1 Backend authorization is the source of truth.
-- FR-02.2 Customers cannot access employee or admin APIs.
-- FR-02.3 Employees can access order operations only.
-- FR-02.4 Admins can access all management APIs.
-- FR-02.5 Unauthorized role access returns `403`.
-- FR-02.6 Frontend role checks are for UX only, not security.
-
-### FR-03 Product Catalog
-
-- FR-03.1 Customers can list products with pagination.
-- FR-03.2 Customers can search products by keyword.
-- FR-03.3 Customers can filter by category, brand, price range, and availability.
-- FR-03.4 Customers can sort by newest, price ascending, price descending, and popularity.
-- FR-03.5 Product detail pages show images, name, price, sale price, brand, category, stock state, description, ingredients, benefits, and usage instructions when present.
-- FR-03.6 Inactive products should not appear in normal storefront browsing.
-- FR-03.7 Out-of-stock products must clearly prevent checkout.
-
-### FR-04 Category And Brand
-
-- FR-04.1 Customers can browse categories and brands.
-- FR-04.2 Admins can create, edit, activate/deactivate, and soft delete categories.
-- FR-04.3 Admins can create, edit, activate/deactivate, and soft delete brands.
-- FR-04.4 Deleting categories or brands with assigned products is blocked unless products are reassigned.
-
-### FR-05 Cart
-
-- FR-05.1 Authenticated customers have a persistent cart.
-- FR-05.2 Customers can add products to cart.
-- FR-05.3 Adding the same product updates quantity instead of duplicating rows.
-- FR-05.4 Customers can update quantity and remove items.
-- FR-05.5 Cart totals recalculate after every change.
-- FR-05.6 Cart uses a price snapshot when creating orders.
-- FR-05.7 Cart rejects inactive products and quantities above available stock.
-
-### FR-06 Checkout And Orders
-
-- FR-06.1 Customers can create an order from a valid cart.
-- FR-06.2 Checkout requires shipping/contact information.
-- FR-06.3 Checkout can copy shipping/contact fields from a saved address or from inline checkout input.
-- FR-06.4 Orders store an immutable shipping/contact snapshot.
-- FR-06.5 New orders start with `orderStatus=pending`.
-- FR-06.6 New orders start with `paymentStatus=unpaid`.
-- FR-06.7 Cart is cleared after successful order creation.
-- FR-06.8 Customers can view only their own order list and order details.
-- FR-06.9 Customers cannot mutate order status or payment status.
-- FR-06.10 Order items keep snapshots of product name, SKU, unit price, quantity, and line total.
-
-### FR-07 Order Status Workflow
-
-- FR-07.1 Supported order statuses: `pending`, `processing`, `shipped`, `delivered`, `cancelled`.
-- FR-07.2 Valid forward transitions:
-  - `pending -> processing`
-  - `processing -> shipped`
-  - `shipped -> delivered`
-- FR-07.3 `pending` and `processing` orders can be cancelled.
-- FR-07.4 Delivered and cancelled orders are final.
-- FR-07.5 Backward transitions are rejected.
-- FR-07.6 Every status change records actor, previous status, next status, reason if supplied, and timestamp.
-
-### FR-08 Inventory
-
-- FR-08.1 Checkout reserves stock.
-- FR-08.2 Shipping deducts stock on hand.
-- FR-08.3 Cancelling before shipment releases reserved stock.
-- FR-08.4 Cancelling after shipment is blocked in MVP.
-- FR-08.5 Low-stock products are visible to admin.
-- FR-08.6 Inventory updates must be deterministic and auditable.
-
-### FR-09 Customer Account
-
-- FR-09.1 Customers can view and edit supported profile fields.
-- FR-09.2 Customers can list, create, edit, delete, and set a default saved shipping address.
-- FR-09.3 Customers can view order history newest first.
-- FR-09.4 Customers can view order detail with timeline, items, totals, payment method, and payment status.
-- FR-09.5 Customers can manage only their own saved addresses.
-- FR-09.6 Saved addresses and order shipping snapshots do not include postal code in MVP.
-
-### FR-10 Employee Dashboard
-
-- FR-10.1 Employees can view order list.
-- FR-10.2 Employees can filter orders by status.
-- FR-10.3 Employees can view order detail and fulfillment information.
-- FR-10.4 Employees can update order status using the valid workflow.
-- FR-10.5 Employees cannot manage product catalog, staff, reports, promotions, or site settings in MVP.
-
-### FR-11 Admin Dashboard
-
-- FR-11.1 Admin dashboard shows total orders today/this week.
-- FR-11.2 Admin dashboard shows revenue today/this week.
-- FR-11.3 Admin dashboard shows orders grouped by status.
-- FR-11.4 Admin dashboard shows low-stock products.
-- FR-11.5 MVP dashboard should stay operational and simple; advanced charts are Phase 2.
-- FR-11.6 MVP revenue is the sum of `grandTotal` for orders where `paymentStatus=paid` and `orderStatus != cancelled`.
-- FR-11.7 MVP revenue is counted by `paidAt`, not order creation date.
-
-### FR-12 Admin Catalog Management
-
-- FR-12.1 Admins can create products.
-- FR-12.2 Admins can edit product details, prices, stock, images, category, brand, and active status.
-- FR-12.3 Admins can soft delete products.
-- FR-12.4 Product validation rejects missing required fields and invalid numeric values.
-- FR-12.5 Product changes appear in storefront browsing.
-- FR-12.6 MVP product images are uploaded to local server storage under `/uploads/products`.
-- FR-12.7 Product records store only image URL/path metadata.
-- FR-12.8 Products support 1-6 images.
-- FR-12.9 Admins can upload, replace, and delete product images.
-- FR-12.10 Public storefront reads product image URLs normally from product data.
-- FR-12.11 Image storage stays behind a small service interface so Phase 2 can move to S3, Cloudinary, or MinIO without rewriting product logic.
-- FR-12.12 S3, Cloudinary, MinIO, CDN, image transformation pipeline, and complex media manager are excluded from MVP.
-
-### FR-13 Admin Order And Payment Management
-
-- FR-13.1 Admins can view all orders.
-- FR-13.2 Admins can view any order detail.
-- FR-13.3 Admins can update order status using the same status rules as employees.
-- FR-13.4 Admins can manually mark payment as `paid` or `unpaid`.
-- FR-13.5 Employees can manually mark payment as `paid` or `unpaid` through employee order operations.
-- FR-13.6 Customers cannot update payment status.
-- FR-13.7 Checkout itself must not mark an order paid.
-- FR-13.8 Every manual payment status change creates an audit log.
-- FR-13.9 Changing payment status from `unpaid` to `paid` sets `paidAt`.
-- FR-13.10 Correcting payment status from `paid` to `unpaid` clears `paidAt` and records the correction in the audit log.
-
-### FR-14 Admin Customer Management
-
-- FR-14.1 Admins can view customer list.
-- FR-14.2 Admins can search customers by name, email, or phone.
-- FR-14.3 Admins can view customer profile and order history.
-- FR-14.4 Admins can block or unblock customer accounts.
-
-### FR-15 Staff Management
-
-- FR-15.1 Admins can view staff list.
-- FR-15.2 Admins can create staff accounts.
-- FR-15.3 Admins can assign admin or employee role.
-- FR-15.4 Admins can activate/deactivate staff accounts.
-- FR-15.5 Admins cannot deactivate their own active account.
-- FR-15.6 All staff role/status changes are audited.
-
-### FR-16 Promotions And Coupons
-
-Promotions and coupons are **Phase 1 / MVP** (supersedes ADR-0004). See `_bmad-output/prd.md` FR-09 for the authoritative text.
-
-- FR-16.1 Only Admins may create, edit, enable/disable, or delete promotions and coupons. Employees have read-only visibility in order context so they can explain a discount on an order they are processing.
-- FR-16.2 A promotion defines a discount type (percentage or fixed), a value, and an optional maximum cap.
-- FR-16.3 A promotion defines eligibility: active date range, minimum order total, applicable products/categories/brands, and applicable membership tiers. The product/category/brand scope defines the **discount base**, not merely eligibility.
-- FR-16.4 A coupon defines a unique case-insensitive code, a total usage limit, and a per-customer usage limit.
-- FR-16.5 One coupon per order; stacking is not supported.
-- FR-16.6 Checkout validates server-side and rejects unknown, inactive, expired, over-limit, or ineligible codes with a distinct error code per reason.
-- FR-16.7 Every order records the fixed seven-field totals block (`subtotal`, `discountAmount`, `couponRef`, `pointsRedeemed`, `pointsDiscountAmount`, `shippingFee`, `grandTotal`), computed server-side, stored even when zero, with `grandTotal` clamped at 0.
-- FR-16.8 Applying a coupon records a redemption tied to the order and customer; cancelling the order releases it against usage limits.
-- FR-16.9 Discount and coupon fields are an immutable snapshot on the order; later promotion edits never change historical orders. Coupon deletion is a soft delete.
-
-### FR-18 Wishlist, Reviews, And Banners
-
-Wishlist, moderated product reviews, and storefront banners are **Phase 1 / MVP**. See `_bmad-output/prd.md` FR-07.
-
-- FR-18.1 Authenticated customers have one persistent wishlist; entries show current price, sale price, and stock state and can be moved into the cart.
-- FR-18.2 Inactive or deleted products are hidden from wishlist browsing without breaking the list.
-- FR-18.3 Only a customer who has bought a product may review it, once, with a 1-5 star rating and optional text.
-- FR-18.4 Reviews are moderated: a new review starts `pending` and is public only after admin or employee approval. Editing an approved review returns it to `pending`.
-- FR-18.5 Product list and detail expose average rating and review count derived from approved reviews only.
-- FR-18.6 Admins manage banners (create, edit, reorder, activate/deactivate, soft delete); banner images follow the product-image storage rules.
-- FR-18.7 The storefront renders only active banners whose date range covers the current time, in display order.
-
-### FR-19 Loyalty And Memberships
-
-Loyalty and memberships are **Phase 1 / MVP**. See `_bmad-output/prd.md` FR-08.
-
-- FR-19.1 Points accrue at 1 point per 1,000đ of goods paid for, awarded when an order reaches `shipped` — never at `paid` — at most once per order.
-- FR-19.2 Points redeem at 10đ each, in multiples of 100, bounded by balance and capped at 20% of the cart subtotal.
-- FR-19.3 Balances and lifetime totals are derived from an append-only ledger; there is no mutable point counter.
-- FR-19.4 Four membership tiers (Đồng, Bạc, Vàng, Bạch Kim) are determined by lifetime earned points and define an earn multiplier and a free-shipping threshold. A customer only moves up in MVP.
-- FR-19.5 The tier free-shipping threshold is evaluated against the cart subtotal after the coupon discount and before point redemption.
-- FR-19.6 Admins may adjust points manually with a required reason, audit-logged. Employees may not.
-
-### FR-17 Payments
-
-- FR-17.1 MVP payment methods: `cod`, `bank_transfer`, `momo_manual`.
-- FR-17.2 MVP payment statuses: `unpaid`, `paid`.
-- FR-17.3 All new orders start as `unpaid`.
-- FR-17.4 Admins and employees can manually update payment status after offline verification.
-- FR-17.5 Customers cannot update payment status.
-- FR-17.6 MoMo gateway, bank gateway, IPN/callback, and automatic verification are Phase 2.
-
-### FR-18 Audit Logging
-
-- FR-18.1 Audit log is mandatory for admin/employee operations.
-- FR-18.2 Log product create/update/delete.
-- FR-18.3 Log category and brand changes.
-- FR-18.4 Log order status changes.
-- FR-18.5 Log payment status changes.
-- FR-18.6 Log staff role/status changes.
-- FR-18.7 Audit records include actor, action, entity type, entity id, timestamp, and optional details.
-
-## 7. Data Model Reference
-
-Core entities:
-
-- User
-- Address
-- Role / permission
-- Brand
-- Category
-- Product
-- Cart / cart item
-- Order / order item
-- Order status event
-- Payment
-- Audit log
-
-Use `erd.md` as the detailed entity reference.
-
-## 8. Product Data Requirements
-
-Product fields should support Vietnamese skincare content:
-
-- Name
-- Slug
-- SKU
-- Brand
-- Category
-- Original price
-- Sale price
-- Discount percentage, derived when possible
-- Stock quantity
-- Images
-- Active/inactive state
-- Short description
-- Full description
-- Ingredients
-- Benefits
-- How to use
-- Tags
-- Rating average/count when reviews exist
-
-Seed data should include Vietnamese categories such as Serum, Kem Duong, Toner, Sua Rua Mat, Mat Na, and Kem Chong Nang.
-
-## 9. UX Requirements
-
-- Mobile-first storefront.
-- Vietnamese-friendly product content and VND currency formatting.
-- Clear add-to-cart, cart, checkout, order status, and error states.
-- Admin/employee UI should be dense, clear, and operational rather than decorative.
-- Protected screens must handle loading, anonymous access, unauthorized access, empty data, and API errors.
-- Basic accessibility: keyboard reachable controls, visible focus, readable contrast, proper labels.
-
-## 10. Non-Functional Requirements
-
-- Security: hashed passwords, secure JWT/session handling, backend RBAC, no secrets in source.
-- Privacy: avoid exposing customer data to unauthorized roles.
-- Reliability: order, payment, stock, and audit changes should be transaction-safe where possible.
-- Performance: product listing should be paginated; admin tables should not fetch unbounded data.
-- Maintainability: prefer simple module boundaries and avoid speculative abstractions.
-- Observability: log server errors and operational audit events.
-
-## 11. Final Stack And Deployment
-
-- Frontend: React + Vite + TypeScript.
-- Backend: Node.js + Express + TypeScript.
-- Database: MongoDB + Mongoose.
-- API style: REST.
-- Auth: secure JWT/session with backend RBAC.
-- Deployment target: DigitalOcean Droplet + PM2/Nginx, with MongoDB Atlas or managed MongoDB.
-
-## 12. Suggested API Surface
-
-Use these routes as a starting contract, not as mandatory exact paths:
-
-- `POST /auth/register`
-- `POST /auth/login`
-- `GET /auth/me`
-- `GET /products`
-- `GET /products/:slug`
-- `GET /categories`
-- `GET /brands`
-- `GET /cart`
-- `POST /cart/items`
-- `PATCH /cart/items/:id`
-- `DELETE /cart/items/:id`
-- `GET /addresses`
-- `POST /addresses`
-- `PATCH /addresses/:id`
-- `DELETE /addresses/:id`
-- `PATCH /addresses/:id/default`
-- `POST /orders`
-- `GET /orders`
-- `GET /orders/:orderNo`
-- `GET /employee/orders`
-- `GET /employee/orders/:orderNo`
-- `PATCH /employee/orders/:orderNo/status`
-- `PATCH /employee/orders/:orderNo/payment`
-- `GET /admin/dashboard`
-- `GET /admin/products`
-- `POST /admin/products`
-- `POST /admin/products/:id/images`
-- `PATCH /admin/products/:id/images/:imageId`
-- `DELETE /admin/products/:id/images/:imageId`
-- `PATCH /admin/products/:id`
-- `DELETE /admin/products/:id`
-- `GET /admin/categories`
-- `POST /admin/categories`
-- `PATCH /admin/categories/:id`
-- `DELETE /admin/categories/:id`
-- `GET /admin/brands`
-- `POST /admin/brands`
-- `PATCH /admin/brands/:id`
-- `DELETE /admin/brands/:id`
-- `GET /admin/orders`
-- `GET /admin/orders/:orderNo`
-- `PATCH /admin/orders/:orderNo/status`
-- `PATCH /admin/orders/:orderNo/payment`
-- `GET /admin/customers`
-- `GET /admin/customers/:id`
-- `PATCH /admin/customers/:id/status`
-- `GET /admin/staff`
-- `POST /admin/staff`
-- `PATCH /admin/staff/:id/role`
-- `PATCH /admin/staff/:id/status`
-- `GET /admin/audit-logs`
-
-## 13. Acceptance Criteria For A Clean Rebuild
-
-- Customer can register/login, browse products, add to cart, checkout, and see their order.
-- Customer cannot access another customer's orders.
-- Employee can process orders through valid status transitions only.
-- Admin can manage catalog, customers, staff, orders, and payment state.
-- RBAC is enforced by backend tests or reliable API checks.
-- Inventory reservation/deduction rules are verified.
-- Payment does not become paid without Admin or Employee manual action.
-- Paid payment changes set `paidAt`; paid-to-unpaid corrections clear `paidAt` and are audited.
-- Admin revenue uses paid non-cancelled orders by `paidAt`.
-- Product image management uploads, replaces, and deletes 1-6 images under `/uploads/products`, persists only URL/path metadata, and storefront product APIs return image URLs.
-- Audit logs are written for operational changes.
-- Seed data makes all main flows testable locally.
-
-## 14. Recommended Companion Files
-
-Existing files to keep:
-
-- `descriptions.md`: short AI handoff and project story.
-- `api-spec.md`: API reference.
-- `erd.md`: data model reference.
-- `qa-feature-regression.md`: regression checklist.
-- `public/`: reusable logos and seed/static product images.
-
-Add later only if needed:
-
-- `docs/mvp-plan.md` for phased delivery.
-- `docs/payment-design.md` if MoMo gateway, bank gateway, or payment callbacks enter active implementation.
-- `docs/admin-rbac.md` if roles/permissions become more complex than admin/employee/customer.
+# DrDo.vn Requirements (Release 1 — Production Commerce Ready)
+
+## 1. Tóm tắt Sản phẩm
+
+**DrDo.vn** là nền tảng thương mại điện tử mỹ phẩm & skincare tiếng Việt hướng tới vận hành bán hàng thật (Release 1), tái cấu trúc có chọn lọc trên nền `apps/api` và `apps/web` hiện tại.
+
+- **Mục tiêu chính:** Cho phép cả khách vãng lai (Guest) lẫn thành viên (Customer) khám phá sản phẩm skincare theo phân loại/dung tích và loại da, đặt hàng qua COD hoặc VietQR động, tra cứu và tự hủy đơn khi còn `pending`; đồng thời giúp Employee/Admin vận hành đơn hàng, tồn kho cấp Variant, khuyến mãi, Loyalty, đánh giá và cấu hình cửa hàng an toàn, có kiểm toán đầy đủ.
+- **Định vị thương hiệu duy nhất:** `Botanical Editorial` (gỡ bỏ hoàn toàn `/admin/theme` và các theme khác).
+- **Quy chiếu nguồn chân lý:** `docs/prd.md` là tài liệu chuẩn cao nhất; tài liệu này cụ thể hóa thành các yêu cầu chức năng `FR-01` → `FR-19` và phi chức năng.
+
+---
+
+## 2. Nhóm Người dùng & Phân quyền (Users & Roles)
+
+- **Guest Shopper:** Khách chưa đăng nhập. Được duyệt storefront, dùng Guest Cart (`localStorage`), áp coupon công khai, đặt hàng Guest Checkout (`userId = null`), tra cứu đơn bằng `orderNo + shippingPhone` tại `/orders/lookup` và tự hủy đơn khi `orderStatus = pending`.
+- **Customer:** Thành viên đăng nhập (`roles: ['customer']`). Có toàn bộ quyền của Guest cộng thêm: Persistent Cart (tự merge khi login), sổ địa chỉ, hồ sơ & đổi mật khẩu, lịch sử đơn, Wishlist, Loyalty & hạng thành viên, coupon giới hạn theo hạng/khách hàng và viết Review cho sản phẩm đã giao (`delivered`).
+- **Employee:** Nhân viên vận hành (`roles: ['employee']`). Xử lý đơn hàng (`pending -> processing -> shipped -> delivered` hoặc hủy trước `shipped`), cập nhật mã vận đơn (`carrierName`, `trackingCode`), xác nhận thanh toán `unpaid -> paid`, kiểm duyệt Review và xem read-only coupon trong ngữ cảnh đơn. Không được đảo ngược `paid -> unpaid`, không được truy cập catalog, settings, customers, staff, dashboard hay điều chỉnh Loyalty.
+- **Admin:** Quản trị viên (`roles: ['admin']`). Toàn quyền cấu hình `/admin/settings`, quản lý catalog & variants, danh mục/thương hiệu, banners, promotions/coupons, membership tiers & điều chỉnh điểm thủ công, khách hàng, nhân sự, xử lý đơn, **quyền duy nhất đảo ngược `paid -> unpaid`**, xem Dashboard và Audit Log.
+
+---
+
+## 3. Phạm vi Release 1 & Ngoài phạm vi
+
+### Trong phạm vi Release 1 (In Scope)
+- Storefront mobile-first (`Botanical Editorial`, Tailwind CSS + Radix/shadcn-style primitives), SEO cơ bản (dynamic meta/OG, `robots.txt`, `sitemap.xml`, OG tag injection cho bot).
+- Biến thể 1 trục (`Product.variants[]`) và bộ lọc loại da (`skinTypes[]`).
+- Access JWT + Refresh Token trong `HttpOnly` cookie (rotation & thu hồi), Quên mật khẩu qua Email, tự sửa hồ sơ & đổi mật khẩu, `helmet` + rate limiting.
+- Guest Cart merge, Persistent Cart theo `(productId, variantId)`, Guest Checkout + Customer Checkout, sổ địa chỉ (không `postalCode`), `/orders/lookup`, khách tự hủy khi `pending`.
+- Thanh toán `cod` + `bank_transfer` (VietQR động từ `/admin/settings`); đối soát thủ công (`paid -> unpaid` chỉ Admin).
+- Phí ship & ngưỡng freeship cấu hình trong `/admin/settings`; mã vận đơn `carrierName` + `trackingCode`.
+- Tồn kho cấp Variant, cảnh báo low-stock cấp Variant/SKU, lọc đơn nâng cao.
+- Wishlist, Reviews (điều kiện `delivered`, moderation), Banners, Loyalty (tích điểm 1 lần khi `delivered`, tự động hoàn điểm khi hủy trước `shipped`, 4 hạng), Promotions/Coupons.
+- Thông báo async best-effort: Telegram Bot alert (đơn mới, khách tự hủy) + Email xác nhận đơn.
+- Upload ảnh `/uploads/products` (1–6 ảnh) và `/uploads/banners` lưu local disk sau `StorageService`, tự động nén WebP.
+- Audit logging đầy đủ cho mọi thao tác ghi của staff.
+
+### Ngoài phạm vi Release 1 (Out of Scope — Release 2)
+- Biến thể đa trục (2+ thuộc tính), đa kho, lịch sử biến động tồn kho chi tiết.
+- Webhook thanh toán tự động (SePay/Casso), cổng MoMo/VNPay IPN, phương thức `momo_manual`.
+- Tích hợp API vận chuyển GHN/GHTK, yêu cầu đổi trả/hoàn tiền sau `shipped`.
+- Ảnh đính kèm review, nâng/hạ hạng Loyalty theo chu kỳ năm.
+- Đăng nhập Google OAuth, OTP SĐT, 2FA Admin.
+- Biểu đồ doanh thu, báo cáo theo `delivered`, xuất CSV/Excel, thao tác hàng loạt, Zalo OA/SMS.
+- Next.js SSR/Blog SEO chuyên sâu, Cloudflare R2/S3/CDN, MongoDB multi-document transactions.
+
+---
+
+## 4. Yêu cầu Chức năng (Functional Requirements)
+
+### FR-01 Xác thực, Phiên đăng nhập & Quên mật khẩu
+- **FR-01.1:** `POST /auth/register` tạo tài khoản với role mặc định `customer`; bỏ qua mọi giá trị `roles`/`status` từ client.
+- **FR-01.2:** `POST /auth/login` xác thực mọi role (`customer`, `employee`, `admin`), trả về Access Token (JWT ngắn hạn) và đặt Refresh Token trong `HttpOnly; SameSite` cookie; lưu bản băm (`tokenHash`) trong `RefreshSession`.
+- **FR-01.3:** `POST /auth/refresh` xoay vòng Refresh Token (token rotation) và cấp Access Token mới; phát hiện tái sử dụng token cũ sẽ thu hồi chuỗi phiên.
+- **FR-01.4:** `POST /auth/logout` thu hồi Refresh Token hiện tại và xóa cookie.
+- **FR-01.5:** Người dùng đăng nhập xem được hồ sơ (`GET /auth/me`), sửa thông tin cơ bản (`PATCH /auth/me`) và đổi mật khẩu (`PATCH /auth/password`, thu hồi các `RefreshSession` cũ).
+- **FR-01.6:** `POST /auth/forgot-password` gửi email chứa liên kết đặt lại mật khẩu (token ngẫu nhiên lưu dạng hash trong `PasswordResetToken`, dùng 1 lần, hết hạn 15–30 phút); `POST /auth/reset-password` cập nhật mật khẩu mới và thu hồi toàn bộ phiên đăng nhập cũ.
+- **FR-01.7:** Tài khoản `blocked` hoặc `inactive` không thể đăng nhập, bị thu hồi refresh session và bị từ chối trên mọi API bảo vệ (`401`/`403`).
+
+### FR-02 Phân quyền RBAC & Bảo vệ API
+- **FR-02.1:** Backend là nguồn chân lý duy nhất về phân quyền; kiểm tra role ở frontend chỉ phục vụ UX.
+- **FR-02.2:** Roles là **exact**: tài khoản `admin` không tự động mang role `employee`; các route vận hành dùng chung handler nhưng mount tách biệt dưới `/employee/*` và `/admin/*`.
+- **FR-02.3:** Request ẩn danh vào API bảo vệ trả `401`; sai role trả `403 FORBIDDEN`.
+- **FR-02.4:** Chỉ `admin` được gọi API đảo ngược thanh toán `paid -> unpaid`; `employee` gọi sẽ nhận `403`.
+- **FR-02.5:** Áp dụng `helmet`, CORS whitelist và rate limiting cho `/auth/*`, `POST /orders` và `/orders/lookup`.
+
+### FR-03 Danh mục Sản phẩm, Biến thể 1 trục & SEO cơ bản
+- **FR-03.1:** Mỗi `Product` có mảng `variants[]` (tối thiểu 1 phần tử). Mỗi `variant` có `_id`, `sku` (unique uppercase), `label`, `price`, `salePrice`, `effectivePrice`, `stockOnHand`, `stockReserved`, `availableStock`, `lowStockThreshold`, `imageUrl?`, `isActive`, `displayOrder`.
+- **FR-03.2:** Sản phẩm công khai (`GET /products`, `GET /products/featured`, `GET /products/:slug`, `GET /products/:slug/related`) chỉ hiển thị khi `isActive=true`, `isDeleted=false` và có ít nhất 1 variant `isActive=true`.
+- **FR-03.3:** `GET /products` hỗ trợ phân trang (`page >= 1`, `limit` 1–48, mặc định 12), tìm kiếm từ khóa (`name`, `shortDescription`, `slug`, `variants.sku`), lọc theo `category`, `brand`, `skinTypes`, khoảng giá (`minPrice`, `maxPrice`), `availability` (`all | in_stock | out_of_stock`), và sắp xếp (`newest | price_asc | price_desc | popular`).
+- **FR-03.4:** Trang chi tiết hiển thị đầy đủ thông tin mỹ phẩm (`ingredients`, `benefits[]`, `usageInstructions`, `skinTypes[]`), ảnh, đánh giá đã duyệt và bộ chọn Variant (ẩn bộ chọn nếu chỉ có 1 variant mặc định).
+- **FR-03.5:** Variant hết hàng (`availableStock <= 0`) hoặc `isActive=false` không thể thêm vào giỏ hoặc checkout.
+- **FR-03.6:** Cung cấp dynamic `<title>`/meta/OpenGraph trên web, `robots.txt`, `sitemap.xml` từ backend và middleware inject thẻ OG nhẹ cho bot Facebook/Zalo trên route `/products/:slug`.
+
+### FR-04 Danh mục (Category) & Thương hiệu (Brand)
+- **FR-04.1:** Khách hàng xem được danh sách Category và Brand đang hoạt động (`GET /categories`, `GET /brands`).
+- **FR-04.2:** Admin tạo, sửa, bật/tắt và soft delete Category/Brand.
+- **FR-04.3:** Chặn xóa Category/Brand nếu vẫn còn sản phẩm chưa xóa tham chiếu tới (trả `409 CATEGORY_IN_USE` / `BRAND_IN_USE`).
+
+### FR-05 Giỏ hàng (Guest Cart & Persistent Cart)
+- **FR-05.1:** Khách vãng lai dùng Guest Cart (`localStorage`) lưu `(productId, variantId, qty)`. Khi đăng nhập, hệ thống tự động gộp vào Persistent Cart trên server theo giới hạn tồn kho Variant.
+- **FR-05.2:** Customer đăng nhập có một Persistent Cart duy nhất gắn với tài khoản; thêm trùng `(productId, variantId)` sẽ cộng dồn số lượng và cập nhật snapshot giá mới nhất của variant.
+- **FR-05.3:** Giỏ hàng từ chối sản phẩm/variant ngưng bán hoặc số lượng vượt `availableStock` của variant.
+- **FR-05.4:** Tổng tiền giỏ hàng được tính lại tức thì sau mọi thao tác thêm/sửa/xóa.
+
+### FR-06 Thanh toán (Checkout), Guest Checkout & Tra cứu đơn công khai
+- **FR-06.1:** Checkout (`POST /orders`) và xem trước tổng tiền (`POST /orders/preview`) hỗ trợ cả **Customer** lẫn **Guest** (`Order.userId = null`).
+- **FR-06.2:** Bắt buộc cung cấp thông tin giao hàng gồm `shippingFullName`, `shippingPhone`, `shippingLine1`, `shippingLine2?`, `shippingWard`, `shippingDistrict`, `shippingProvince` (**không có `postalCode`**). `contactEmail` bắt buộc nếu có tài khoản hoặc tùy chọn với Guest.
+- **FR-06.3:** Customer có thể chọn từ sổ địa chỉ đã lưu hoặc nhập mới kèm tùy chọn lưu vào sổ địa chỉ ngay khi checkout.
+- **FR-06.4:** Mỗi đơn hàng được cấp mã `orderNo` theo định dạng `DRD-YYYYMMDD-NNNN`, khởi tạo `orderStatus = pending`, `paymentStatus = unpaid`, lưu snapshot bất biến thông tin giao hàng và từng `OrderItem` (`productId`, `variantId`, `nameSnapshot`, `variantLabelSnapshot`, `skuSnapshot`, `imageUrlSnapshot`, `unitPrice`, `qty`, `lineTotal`).
+- **FR-06.5:** Giỏ hàng server (nếu đăng nhập) hoặc Guest Cart (ở client) được xóa sạch sau khi tạo đơn thành công.
+- **FR-06.6:** Trang & API công khai `POST /orders/lookup` (hoặc query xác thực) cho phép tra cứu đơn bằng cặp chính xác `orderNo + shippingPhone`; trả về trạng thái đơn, trạng thái thanh toán, thông tin VietQR (nếu `bank_transfer` & `unpaid`), mã vận đơn, `items[]`, `totals` và `timeline[]` (ẩn `notesInternal`).
+
+### FR-07 Vòng đời Đơn hàng, Vận đơn & Khách tự hủy
+- **FR-07.1:** Trạng thái hợp lệ: `pending`, `processing`, `shipped`, `delivered`, `cancelled`. Chuyển đổi hợp lệ: `pending -> processing | cancelled`, `processing -> shipped | cancelled`, `shipped -> delivered`. `delivered` và `cancelled` là trạng thái cuối; mọi chuyển ngược hoặc hủy sau `shipped` đều bị từ chối.
+- **FR-07.2:** Khi chuyển `processing -> shipped`, nhân viên/admin có thể nhập `carrierName` và `trackingCode` để hiển thị cho khách hàng.
+- **FR-07.3:** Khách hàng được **tự hủy đơn khi `orderStatus = pending`**:
+  - Customer hủy đơn của mình qua `POST /orders/:orderNo/cancel`.
+  - Guest hủy đơn qua `POST /orders/lookup/cancel` kèm xác thực `orderNo + shippingPhone`.
+- **FR-07.4:** Mọi thay đổi trạng thái đều ghi `OrderStatusEvent` (`fromStatus`, `toStatus`, `changedBy` hoặc `guest`, `reason`, `createdAt`).
+
+### FR-08 Tồn kho theo Variant
+- **FR-08.1:** Checkout dự trữ `stockReserved` trên đúng `variantId` (`inventoryState = reserved`).
+- **FR-08.2:** Chuyển `shipped` trừ `stockOnHand` và giải phóng `stockReserved` trên từng `variantId` (`inventoryState = deducted`), đồng thời tăng `soldCount` ở Product.
+- **FR-08.3:** Hủy đơn trước `shipped` (dù do khách hay staff thực hiện) giải phóng `stockReserved` trên từng `variantId` (`inventoryState = released`).
+- **FR-08.4:** Mọi tác động tồn kho sử dụng conditional atomic update trên `inventoryState` để đảm bảo idempotent (không bao giờ trừ đúp hoặc nhả đúp).
+
+### FR-09 Tài khoản Khách hàng
+- **FR-09.1:** Customer xem và chỉnh sửa hồ sơ cá nhân, đổi mật khẩu.
+- **FR-09.2:** Customer quản lý sổ địa chỉ giao hàng của riêng mình (CRUD + đặt mặc định, không có `postalCode`); sửa/xóa địa chỉ không ảnh hưởng snapshot của đơn hàng cũ.
+- **FR-09.3:** Customer xem lịch sử đơn hàng (mới nhất trước) và chi tiết đơn gồm timeline, mã vận đơn, items snapshot, khối 7 trường `totals`, VietQR (nếu `bank_transfer` chưa trả), và nút tự hủy khi `pending`.
+
+### FR-10 Bàn làm việc Employee
+- **FR-10.1:** Employee xem danh sách đơn, tìm kiếm theo `orderNo`/`shippingPhone`, lọc theo `orderStatus`/`paymentStatus`/ngày, xem chi tiết đơn và xử lý luồng trạng thái + nhập `carrierName`/`trackingCode`.
+- **FR-10.2:** Employee chỉ được xác nhận thanh toán **`unpaid -> paid`** (không được đảo ngược `paid -> unpaid`).
+- **FR-10.3:** Employee duyệt, từ chối hoặc xóa Review trong hàng đợi kiểm duyệt, và xem read-only thông tin coupon trong ngữ cảnh đơn hàng.
+- **FR-10.4:** Employee bị chặn (`403`) khỏi toàn bộ route `/admin/*` (dashboard, catalog, settings, customers, staff, banners, promotions/coupons, loyalty adjustment, audit log).
+
+### FR-11 Dashboard Admin & Cấu hình cửa hàng (`/admin/settings`)
+- **FR-11.1:** Thay `/admin/theme` bằng `/admin/settings` (Admin-only) lưu trong `SiteSetting` gồm: thông tin ngân hàng VietQR (`bankCode`/`bin`, `accountNumber`, `accountName`), `defaultShippingFee` (VND) và `freeShippingThreshold` chung (VND hoặc `null`).
+- **FR-11.2:** Dashboard Admin hiển thị số đơn & doanh thu hôm nay/tuần này (tổng `totals.grandTotal` của đơn `paymentStatus = paid` và `orderStatus != cancelled`, tính theo `paidAt`), đếm đơn theo trạng thái, và danh sách **Variant/SKU sắp hết hàng** (`availableStock <= lowStockThreshold`).
+- **FR-11.3:** Bộ lọc đơn ở `/admin/orders` hỗ trợ tìm theo `orderNo`, `shippingPhone`, `orderStatus`, `paymentStatus`, khoảng ngày.
+
+### FR-12 Quản trị Catalog, Biến thể & Hình ảnh
+- **FR-12.1:** Admin tạo, sửa, bật/tắt, soft delete Product và quản lý danh sách `variants[]` inline (thêm/sửa/ẩn/xóa variant không ràng buộc đơn đang mở hoặc kiểm tra SKU unique toàn cục).
+- **FR-12.2:** Upload 1–6 ảnh/sản phẩm lưu tại `/uploads/products` qua `StorageService`; hệ thống tự động nén và chuyển đổi sang **WebP** tối ưu dung lượng, DB chỉ lưu URL/path metadata. Hỗ trợ thay thế và xóa từng ảnh.
+
+### FR-13 Quản trị Đơn hàng & Thanh toán thủ công
+- **FR-13.1:** Release 1 chỉ hỗ trợ `cod` và `bank_transfer` (VietQR động). Mọi đơn mới khởi tạo `paymentStatus = unpaid`.
+- **FR-13.2:** `unpaid -> paid` (Admin hoặc Employee) thiết lập `paidAt` và ghi `AuditLog`.
+- **FR-13.3:** `paid -> unpaid` (**chỉ Admin**) xóa `paidAt`, yêu cầu lý do/ghi chú và ghi `AuditLog`.
+
+### FR-14 Quản trị Khách hàng
+- **FR-14.1:** Admin xem danh sách khách hàng, tìm theo tên, email, SĐT; xem chi tiết hồ sơ và lịch sử đơn.
+- **FR-14.2:** Admin khóa/mở khóa (`active` ↔ `blocked`) tài khoản khách hàng; khi khóa, thu hồi ngay mọi `RefreshSession` đang hoạt động và ghi `AuditLog`.
+
+### FR-15 Quản trị Nhân sự (Staff)
+- **FR-15.1:** Admin xem danh sách nhân sự, tạo tài khoản `admin` hoặc `employee`, đổi role, kích hoạt/vô hiệu hóa.
+- **FR-15.2:** Admin không thể tự vô hiệu hóa hoặc tự đổi role của chính tài khoản đang đăng nhập. Mọi thay đổi đều ghi `AuditLog`.
+
+### FR-16 Khuyến mãi & Mã giảm giá
+- **FR-16.1:** Chỉ Admin được tạo/sửa/bật-tắt/soft-delete Promotion và Coupon; Employee chỉ xem read-only trong đơn hàng.
+- **FR-16.2:** Promotion hỗ trợ `percentage` (kèm `maxDiscountAmount`) hoặc `fixed_amount`, giới hạn thời gian `[startAt, endAt]`, `minOrderTotal`, phạm vi `productIds`/`categoryIds`/`brandIds` (xác định **discount base** trên các dòng sản phẩm khớp phạm vi) và `tierCodes`.
+- **FR-16.3:** Coupon có mã duy nhất (case-insensitive), `usageLimitTotal`, `usageLimitPerCustomer`. Mỗi đơn chỉ áp dụng tối đa 1 coupon, kiểm tra ở server theo thang lỗi chi tiết (`COUPON_NOT_FOUND` → `COUPON_INACTIVE` → `COUPON_NOT_STARTED` → `COUPON_EXPIRED` → `COUPON_TIER_INELIGIBLE` → `COUPON_MIN_ORDER_NOT_MET` → `COUPON_NOT_APPLICABLE` → `COUPON_USAGE_LIMIT_REACHED` → `COUPON_CUSTOMER_LIMIT_REACHED`).
+- **FR-16.4:** Mọi đơn lưu cố định khối 7 trường `totals` (`subtotal`, `discountAmount`, `couponRef`, `pointsRedeemed`, `pointsDiscountAmount`, `shippingFee`, `grandTotal`) tính tại server, `grandTotal >= 0`. Hủy đơn trước `shipped` chuyển `CouponRedemption` từ `applied` sang `released`.
+
+### FR-17 Wishlist, Reviews & Banners
+- **FR-17.1:** Wishlist bền vững theo từng Customer ở cấp `Product`; hiển thị giá/tình trạng còn hàng hiện tại; ẩn sản phẩm inactive mà không xóa dòng; hỗ trợ chuyển nhanh vào giỏ hàng.
+- **FR-17.2:** **Reviews:** Chỉ Customer đã có đơn **`delivered`** chứa sản phẩm mới được gửi 1 review (1–5 sao + bình luận tùy chọn). Review mới và review vừa chỉnh sửa đều có `status = pending`, chỉ công khai sau khi Employee/Admin duyệt `approved`. `ratingAverage` và `ratingCount` trên Product chỉ tổng hợp từ review `approved`.
+- **FR-17.3:** Admin quản lý Banners (upload ảnh WebP dưới `/uploads/banners`, tiêu đề, link, `displayOrder`, `[startAt, endAt]`, bật/tắt, soft delete); storefront chỉ hiển thị banner hợp lệ trong khung giờ hiện tại.
+
+### FR-18 Loyalty & Hạng thành viên
+- **FR-18.1:** Số dư điểm và tổng điểm tích lũy trọn đời luôn suy xuất từ append-only `LoyaltyLedger`, không lưu biến đếm rời.
+- **FR-18.2:** **Tích điểm khi `delivered`:** Điểm chỉ được cộng 1 lần duy nhất khi đơn đạt **`delivered`** (chống gian lận đơn COD), bảo vệ bằng unique partial index. Công thức: `earnBase = max(0, grandTotal - shippingFee)`, `basePoints = floor(earnBase / 1000)`, `awarded = floor(basePoints * tierEarnMultiplier)`.
+- **FR-18.3:** **Đổi điểm tại Checkout:** Quy đổi `10đ/điểm`, bội số `100`, không vượt số dư và tối đa `20%` của `subtotal` (từ chối nếu vượt hạn mức). Điểm bị trừ khi tạo đơn.
+- **FR-18.4:** **Tự động hoàn điểm khi hủy trước `shipped`:** Nếu đơn có `pointsRedeemed > 0` bị hủy khi còn `pending` hoặc `processing`, hệ thống tự động ghi bút toán hoàn điểm (`refund`) vào `LoyaltyLedger` (idempotent 1 lần/đơn).
+- **FR-18.5:** 4 hạng thành viên (Đồng 0 / 1.0x, Bạc 2.000 / 1.1x / freeship 500k, Vàng 5.000 / 1.25x / freeship 300k, Bạch Kim 15.000 / 1.5x / luôn freeship). Ngưỡng freeship áp dụng mức có lợi nhất giữa cấu hình chung trong `SiteSetting` và hạng thành viên (tính trên `subtotal - discountAmount`, trước khi trừ điểm).
+- **FR-18.6:** Chỉ Admin được điều chỉnh điểm thủ công kèm lý do bắt buộc và audit log.
+
+### FR-19 Thông báo Vận hành & Audit Logging
+- **FR-19.1:** **Telegram Bot nội bộ:** Gửi thông báo bất đồng bộ khi có đơn hàng mới (mã đơn, tổng tiền, phương thức, SĐT khách) hoặc khi khách tự hủy đơn `pending`.
+- **FR-19.2:** **Email xác nhận đơn:** Gửi email bất đồng bộ khi tạo đơn có `contactEmail` (cả Guest lẫn Customer), kèm mã đơn và thông tin VietQR nếu chọn `bank_transfer`.
+- **FR-19.3:** Lỗi gửi Telegram/Email xác nhận đơn được log nhưng không làm gián đoạn hay thất bại luồng checkout/hủy đơn.
+- **FR-19.4:** **Audit Logging:** Mọi thao tác ghi của Employee/Admin trên hệ thống đều ghi bản ghi bất biến gồm `actor`, `action`, `entityType`, `entityId`, `previousValue`, `nextValue`, `note`, `createdAt`.
+
+---
+
+## 5. Tham chiếu Mô hình Dữ liệu (Data Model Reference)
+
+Các entity chính trong MongoDB (`erd.md` sẽ được đồng bộ chi tiết ở Wave 0):
+- `USERS`, `REFRESH_SESSIONS`, `PASSWORD_RESET_TOKENS`, `ADDRESSES`
+- `BRANDS`, `CATEGORIES`, `PRODUCTS` (chứa mảng nhúng `variants[]`)
+- `CARTS`, `CART_ITEMS` (gắn `productId` + `variantId`)
+- `ORDERS` (`userId` optional, `carrierName`, `trackingCode`, khối 7 trường `totals`, `inventoryState`), `ORDER_ITEMS` (kèm `variantId`, `variantLabelSnapshot`, `skuSnapshot`), `ORDER_STATUS_EVENTS`, `ORDER_COUNTERS`
+- `PROMOTIONS`, `COUPONS`, `COUPON_REDEMPTIONS`
+- `MEMBERSHIP_TIERS`, `LOYALTY_ACCOUNTS`, `LOYALTY_LEDGER`
+- `WISHLIST_ITEMS`, `REVIEWS`, `BANNERS`
+- `SITE_SETTINGS` (VietQR bank info, `defaultShippingFee`, `freeShippingThreshold`), `AUDIT_LOGS`
+
+*(Lưu ý: Không tồn tại bảng `PAYMENTS`, `ROLES`, `ROLE_PERMISSIONS` rời trong Release 1.)*
+
+---
+
+## 6. Yêu cầu Dữ liệu Sản phẩm (Product Data Requirements)
+
+- Thông tin cấp Product: `name`, `slug`, `brand`, `category`, `shortDescription`, `description`, `ingredients`, `benefits[]`, `usageInstructions`, `skinTypes[]`, `images[]` (1–6 ảnh WebP), `ratingAverage`, `ratingCount`, `isActive`, `isDeleted`.
+- Thông tin cấp Variant (`variants[]`): `sku`, `label` (vd: `30ml`, `50ml`), `price`, `salePrice`, `effectivePrice`, `stockOnHand`, `stockReserved`, `availableStock`, `lowStockThreshold`, `imageUrl?`, `isActive`, `displayOrder`.
+- Dữ liệu seed mẫu hỗ trợ đầy đủ 6 danh mục skincare tiếng Việt (Serum, Kem Dưỡng, Toner, Sữa Rửa Mặt, Mặt Nạ, Kem Chống Nắng), sản phẩm có nhiều biến thể, biến thể sắp hết hàng, đơn Guest/Customer và mã coupon mẫu.
+
+---
+
+## 7. Yêu cầu UX & Phi chức năng (UX & Non-Functional Requirements)
+
+### UX Requirements
+- **Design System duy nhất:** `Botanical Editorial` xây dựng trên **Tailwind CSS + Design Tokens + Accessible Primitives (Radix/shadcn-style)**; loại bỏ file `global.css` 61KB.
+- **Mobile-first Storefront:** Cart Drawer trượt mượt, chọn Variant trực quan, sticky Add-to-Cart trên trang chi tiết, lọc `skinTypes` dễ chạm, hiển thị mã VietQR kèm nút sao chép nhanh STK/số tiền/nội dung.
+- **Operational Admin/Employee UI:** Bảng dữ liệu gọn, mật độ thông tin hợp lý, thao tác nhanh đơn hàng/biến thể/duyệt review, xử lý đầy đủ trạng thái loading, empty, unauthorized và lỗi API.
+- **Accessibility:** Điều hướng bàn phím, focus visible, độ tương phản đạt chuẩn và nhãn `<label>` rõ ràng.
+
+### Non-Functional Requirements
+- **Bảo mật:** Mật khẩu băm `bcryptjs`, Access JWT ngắn hạn + Refresh Token `HttpOnly` cookie, Forgot Password token băm 1 lần, `helmet`, CORS whitelist, rate limiting cho auth, checkout và tra cứu đơn.
+- **Tính toàn vẹn & Độ tin cậy:** Conditional atomic updates + compensation cho tồn kho Variant, coupon redemption và loyalty ledger (tương thích standalone `mongod` lẫn MongoDB Atlas).
+- **Hiệu năng:** Phân trang toàn bộ danh sách storefront và bảng admin; ảnh upload tự động nén WebP; bundle frontend tối ưu.
+- **Vận hành & Backup:** Log lỗi server không rò rỉ secrets/PII; tài liệu hóa quy trình backup/restore định kỳ cho MongoDB Atlas và thư mục `/uploads`.
+
+---
+
+## 8. Stack, Hạ tầng & Bề mặt API Đề xuất
+
+### Stack & Deployment
+- **Frontend:** React 18 + Vite 6 + TypeScript + React Router 6 + Tailwind CSS + Radix/shadcn-style primitives.
+- **Backend:** Node.js + Express + TypeScript + MongoDB + Mongoose + Zod.
+- **Deployment:** DigitalOcean Droplet + Nginx + PM2 + MongoDB Atlas.
+
+### Suggested API Surface (Baseline Release 1)
+- **Auth:** `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/me`, `PATCH /auth/password`, `POST /auth/forgot-password`, `POST /auth/reset-password`
+- **Public Catalog & SEO:** `GET /products`, `GET /products/featured`, `GET /products/:slug`, `GET /products/:slug/related`, `GET /categories`, `GET /brands`, `GET /banners`, `GET /settings/public` (VietQR/shipping summary), `GET /sitemap.xml`
+- **Cart & Addresses (Customer):** `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `GET /addresses`, `POST /addresses`, `PATCH /addresses/:id`, `DELETE /addresses/:id`, `PATCH /addresses/:id/default`
+- **Orders & Lookup (Guest + Customer):** `POST /orders/preview`, `POST /orders`, `POST /orders/lookup`, `POST /orders/lookup/cancel`, `GET /orders`, `GET /orders/:orderNo`, `POST /orders/:orderNo/cancel`
+- **Engagement & Loyalty (Customer):** `GET/POST/DELETE /wishlist*`, `GET/POST /products/:productId/reviews*`, `PATCH/DELETE /reviews/:id`, `GET /loyalty*`
+- **Employee (`/employee/*`):** `GET /employee/orders`, `GET /employee/orders/:orderNo`, `PATCH /employee/orders/:orderNo/status` (kèm `carrierName`, `trackingCode`), `PATCH /employee/orders/:orderNo/payment` (`unpaid -> paid` only), `GET/PATCH/DELETE /employee/reviews*`
+- **Admin (`/admin/*`):** `GET /admin/dashboard`, `GET/PATCH /admin/settings`, `GET /admin/audit-logs`, CRUD `/admin/products*` (kèm variants & images WebP), `/admin/categories*`, `/admin/brands*`, `/admin/banners*`, `/admin/orders*` (gồm `paid -> unpaid`), `/admin/reviews*`, `/admin/customers*`, `/admin/staff*`, `/admin/promotions*`, `/admin/coupons*`, `/admin/loyalty*`
+
+---
+
+## 9. Tiêu chí Nghiệm thu Release 1 (Acceptance Criteria)
+
+- Cả Guest và Customer đều xem được biến thể, lọc `skinTypes`, thêm giỏ, đặt hàng (COD hoặc VietQR động), tra cứu đơn qua `/orders/lookup` và tự hủy khi đơn còn `pending`.
+- Hủy đơn trước `shipped` nhả đúng tồn kho Variant, nhả coupon redemption và hoàn tự động `pointsRedeemed` vào `LoyaltyLedger`.
+- Điểm Loyalty chỉ cộng 1 lần duy nhất khi đơn đạt `delivered`; Review chỉ mở cho khách có đơn `delivered` và qua kiểm duyệt.
+- Employee chỉ chuyển được `unpaid -> paid`; chỉ Admin mới đảo được `paid -> unpaid`; mọi thao tác nhạy cảm ghi `AuditLog`.
+- Auth dùng Access JWT + `HttpOnly` Refresh Cookie, hỗ trợ Quên mật khẩu Email, có `helmet` và rate limiting.
+- Giao diện toàn site đồng nhất `Botanical Editorial` trên Tailwind CSS, không còn `/admin/theme`, `momo_manual` hay `global.css` 61KB.
+- Bộ test API, `npm run smoke` và E2E Playwright cho 4 hành trình pass toàn bộ trên local và sẵn sàng deploy Droplet + Atlas.

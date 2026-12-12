@@ -1,5 +1,5 @@
 import type { AuthResult, AuthUser } from '../types/auth';
-import { apiRequest } from './client';
+import { ApiRequestError, apiRequest, refreshSessionRequest } from './client';
 
 export interface RegisterInput {
   email: string;
@@ -16,8 +16,12 @@ export function loginAccount(input: { email: string; password: string }): Promis
   return apiRequest<AuthResult>('POST', '/auth/login', { body: input });
 }
 
-export function fetchCurrentUser(): Promise<{ data: { user: AuthUser } }> {
-  return apiRequest<{ user: AuthUser }>('GET', '/auth/me');
+export async function refreshAuthSession(): Promise<{ data: AuthResult }> {
+  const session = await refreshSessionRequest<AuthUser>();
+  if (!session) {
+    throw new ApiRequestError(401, 'Phiên đăng nhập đã hết hạn.');
+  }
+  return { data: session };
 }
 
 export interface UpdateProfileInput {
@@ -32,8 +36,19 @@ export function updateProfile(input: UpdateProfileInput): Promise<{ data: { user
 export function changePassword(input: {
   currentPassword: string;
   newPassword: string;
+}): Promise<{ data: { ok: boolean; token?: string } }> {
+  return apiRequest<{ ok: boolean; token?: string }>('PATCH', '/auth/password', { body: input });
+}
+
+export function requestPasswordReset(email: string): Promise<{ data: { ok: boolean } }> {
+  return apiRequest<{ ok: boolean }>('POST', '/auth/forgot-password', { body: { email } });
+}
+
+export function resetPassword(input: {
+  token: string;
+  newPassword: string;
 }): Promise<{ data: { ok: boolean } }> {
-  return apiRequest<{ ok: boolean }>('PATCH', '/auth/password', { body: input });
+  return apiRequest<{ ok: boolean }>('POST', '/auth/reset-password', { body: input });
 }
 
 export function logoutAccount(): Promise<{ data: { ok: boolean } }> {

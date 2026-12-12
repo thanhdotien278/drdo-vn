@@ -8,20 +8,20 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  fetchCurrentUser,
   loginAccount,
   logoutAccount,
+  refreshAuthSession,
   registerAccount,
   updateProfile as updateProfileApi,
   type RegisterInput,
   type UpdateProfileInput,
 } from '../api/auth';
-import { clearAuthToken, getAuthToken, setAuthToken } from '../api/client';
+import { clearAuthToken, setAuthToken } from '../api/client';
 import type { AuthUser } from '../types/auth';
 
 interface AuthContextValue {
   user: AuthUser | null;
-  /** 'loading' until the persisted token has been verified against /auth/me. */
+  /** 'loading' until the HttpOnly refresh cookie has been checked against /auth/refresh. */
   status: 'loading' | 'ready';
   login: (input: { email: string; password: string }) => Promise<AuthUser>;
   register: (input: RegisterInput) => Promise<AuthUser>;
@@ -37,17 +37,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
 
   useEffect(() => {
-    if (!getAuthToken()) {
-      setStatus('ready');
-      return;
-    }
     let cancelled = false;
-    fetchCurrentUser()
+    refreshAuthSession()
       .then(({ data }) => {
-        if (!cancelled) setUser(data.user);
+        if (!cancelled) {
+          setAuthToken(data.token);
+          setUser(data.user);
+        }
       })
       .catch(() => {
         clearAuthToken();
+        if (!cancelled) setUser(null);
       })
       .finally(() => {
         if (!cancelled) setStatus('ready');
@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await logoutAccount();
     } catch {
-      // Stateless JWT: local discard is authoritative even if the call fails.
+      // Clear local state even if the network call fails.
     }
     clearAuthToken();
     setUser(null);
