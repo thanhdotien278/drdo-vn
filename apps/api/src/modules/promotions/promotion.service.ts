@@ -204,6 +204,7 @@ export async function createAdminPromotion(
   const data = parseInput(promotionCreateSchema, input);
   const promotion = await PromotionModel.create({
     ...data,
+    maxDiscountAmount: data.discountType === 'percentage' ? data.maxDiscountAmount : null,
     tierCodes: normalizeTierCodes(data.tierCodes),
   });
 
@@ -274,6 +275,12 @@ export async function updateAdminPromotion(
       nextValue[field] = nextKey;
       (promotion as unknown as Record<string, unknown>)[field] = next;
     }
+  }
+
+  if (promotion.discountType === 'fixed_amount' && promotion.maxDiscountAmount != null) {
+    previousValue.maxDiscountAmount = previousValue.maxDiscountAmount ?? promotion.maxDiscountAmount;
+    nextValue.maxDiscountAmount = null;
+    promotion.maxDiscountAmount = null;
   }
 
   if (Object.keys(nextValue).length === 0) {
@@ -409,11 +416,17 @@ async function findCoupon(id: string): Promise<CouponDocument> {
   return coupon;
 }
 
-async function assertPromotionUsable(promotionId: string): Promise<void> {
+async function assertPromotionUsable(promotionId: string): Promise<PromotionDocument> {
   const promotion = await PromotionModel.findById(promotionId).exec();
   if (!promotion || promotion.isDeleted) {
     throw new ApiError(400, 'INVALID_PROMOTION', 'Chương trình khuyến mãi không tồn tại');
   }
+  return promotion;
+}
+
+async function promotionNameFor(promotionId: Types.ObjectId): Promise<string> {
+  const promotion = await PromotionModel.findById(promotionId).select('name').lean().exec();
+  return promotion?.name ?? '';
 }
 
 async function assertCodeAvailable(code: string, excludeId?: Types.ObjectId): Promise<void> {
@@ -436,7 +449,7 @@ export async function createAdminCoupon(
 ): Promise<AdminCouponDto> {
   const data = parseInput(couponCreateSchema, input);
   const code = data.code.toUpperCase();
-  await assertPromotionUsable(data.promotionId);
+  const promotion = await assertPromotionUsable(data.promotionId);
   await assertCodeAvailable(code);
 
   let coupon: CouponDocument;
@@ -462,7 +475,7 @@ export async function createAdminCoupon(
     },
   });
 
-  return toAdminCouponDto(coupon, await usageCountFor(coupon._id));
+  return toAdminCouponDto(coupon, await usageCountFor(coupon._id), promotion.name);
 }
 
 const COUPON_UPDATABLE_FIELDS = [
@@ -513,7 +526,11 @@ export async function updateAdminCoupon(
   }
 
   if (Object.keys(nextValue).length === 0) {
-    return toAdminCouponDto(coupon, await usageCountFor(coupon._id));
+    const [usageCount, promotionName] = await Promise.all([
+      usageCountFor(coupon._id),
+      promotionNameFor(coupon.promotionId),
+    ]);
+    return toAdminCouponDto(coupon, usageCount, promotionName);
   }
 
   try {
@@ -551,7 +568,11 @@ export async function updateAdminCoupon(
     });
   }
 
-  return toAdminCouponDto(coupon, await usageCountFor(coupon._id));
+  const [usageCount, promotionName] = await Promise.all([
+    usageCountFor(coupon._id),
+    promotionNameFor(coupon.promotionId),
+  ]);
+  return toAdminCouponDto(coupon, usageCount, promotionName);
 }
 
 export async function deleteAdminCoupon(
@@ -580,7 +601,11 @@ export async function deleteAdminCoupon(
     nextValue: { isDeleted: true },
   });
 
-  return toAdminCouponDto(coupon, await usageCountFor(coupon._id));
+  const [usageCount, promotionName] = await Promise.all([
+    usageCountFor(coupon._id),
+    promotionNameFor(coupon.promotionId),
+  ]);
+  return toAdminCouponDto(coupon, usageCount, promotionName);
 }
 
 /** Per-coupon redemption history for the admin usage view. */
@@ -617,7 +642,9 @@ export function computeDiscount(
       ? Math.floor((base * promotion.discountValue) / 100)
       : promotion.discountValue;
   const capped =
-    promotion.maxDiscountAmount != null ? Math.min(raw, promotion.maxDiscountAmount) : raw;
+    promotion.discountType === 'percentage' && promotion.maxDiscountAmount != null
+      ? Math.min(raw, promotion.maxDiscountAmount)
+      : raw;
   return Math.max(0, Math.min(capped, base));
 }
 

@@ -279,9 +279,15 @@ test('admin promotion/coupon CRUD round-trip with audit and code release', async
     body: { code: 'admtest5', promotionId: promo.id },
   });
   assert.equal(couponRes.status, 201, JSON.stringify(couponRes.body));
-  const coupon = couponRes.body.data as { id: string; code: string; usageCount: number };
+  const coupon = couponRes.body.data as {
+    id: string;
+    code: string;
+    usageCount: number;
+    promotionName: string;
+  };
   assert.equal(coupon.code, 'ADMTEST5', 'code is normalized to uppercase');
   assert.equal(coupon.usageCount, 0);
+  assert.equal(coupon.promotionName, 'Chương trình test');
 
   // Duplicate code, any case → 409 COUPON_CODE_TAKEN.
   for (const code of ['ADMTEST5', 'admtest5']) {
@@ -303,6 +309,7 @@ test('admin promotion/coupon CRUD round-trip with audit and code release', async
   // Soft delete releases the code so it can be recreated.
   const deleted = await api('DELETE', `/api/admin/coupons/${coupon.id}`, { token: admin });
   assert.equal(deleted.status, 200);
+  assert.equal((deleted.body.data as { promotionName: string }).promotionName, 'Chương trình test');
   const stored = await CouponModel.findById(coupon.id).exec();
   assert.equal(stored!.isDeleted, true);
   assert.match(stored!.code, /^ADMTEST5--del-/i);
@@ -321,6 +328,7 @@ test('admin promotion/coupon CRUD round-trip with audit and code release', async
   });
   assert.equal(toggled.status, 200, JSON.stringify(toggled.body));
   assert.equal((toggled.body.data as { isActive: boolean }).isActive, false);
+  assert.equal((toggled.body.data as { promotionName: string }).promotionName, 'Chương trình test');
   const storedCoupon = await CouponModel.findById(recreatedCoupon.id).exec();
   assert.equal(storedCoupon!.isActive, false, 'the toggle is persisted');
 

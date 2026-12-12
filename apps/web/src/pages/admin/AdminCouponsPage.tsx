@@ -11,6 +11,20 @@ import {
 } from '../../api/promotions';
 import { Pagination } from '../../components/Pagination';
 import { StateBlock } from '../../components/StateBlock';
+import {
+  Badge,
+  Button,
+  Dialog,
+  Input,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  useToast,
+} from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import type { PageMeta } from '../../types/catalog';
 import type { AdminCoupon, AdminPromotion, CouponRedemption } from '../../types/promotion';
@@ -23,6 +37,18 @@ const STATUS_OPTIONS: Array<{ value: AdminStatusFilter; label: string }> = [
   { value: 'inactive', label: 'Đang tắt' },
   { value: 'deleted', label: 'Đã xóa' },
 ];
+
+async function fetchAllAdminPromotions(): Promise<AdminPromotion[]> {
+  const items: AdminPromotion[] = [];
+  let page = 1;
+  while (page <= 20) {
+    const res = await fetchAdminPromotions({ status: 'all', page, limit: 48 });
+    items.push(...res.items);
+    if (!res.meta.hasNextPage) break;
+    page += 1;
+  }
+  return items;
+}
 
 interface CouponFormState {
   code: string;
@@ -53,26 +79,28 @@ function fromCoupon(coupon: AdminCoupon): CouponFormState {
 
 const limitOrNull = (raw: string): number | null => (raw.trim() === '' ? null : Number(raw));
 
-/** Epic 9 — coupon management: issue/toggle/delete codes and inspect redemptions. */
 export function AdminCouponsPage() {
+  const { showToast } = useToast();
   const [status, setStatus] = useState<AdminStatusFilter>('all');
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [editing, setEditing] = useState<AdminCoupon | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<CouponFormState>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<AdminCoupon | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
+  const [confirmDelete, setConfirmDelete] = useState<AdminCoupon | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const coupons = useAsync<{ items: AdminCoupon[]; meta: PageMeta }>(
     () => fetchAdminCoupons({ status, page }),
     [status, page],
   );
-  const promotions = useAsync<AdminPromotion[]>(
-    async () => (await fetchAdminPromotions({ status: 'active', limit: 48 })).items,
-    [],
-  );
+  // Load both active and inactive non-deleted promotions so admins can stage coupons ahead of launch.
+  const promotions = useAsync<AdminPromotion[]>(fetchAllAdminPromotions, []);
   const redemptions = useAsync<{ items: CouponRedemption[]; meta: PageMeta } | null>(
     async () => (historyFor ? fetchCouponRedemptions(historyFor.id, historyPage) : null),
     [historyFor?.id, historyPage],
@@ -81,12 +109,14 @@ export function AdminCouponsPage() {
   function openCreate() {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setFormError(null);
     setFormOpen(true);
   }
 
   function openEdit(coupon: AdminCoupon) {
     setEditing(coupon);
     setForm(fromCoupon(coupon));
+    setFormError(null);
     setFormOpen(true);
   }
 
@@ -95,19 +125,26 @@ export function AdminCouponsPage() {
     setHistoryPage(1);
   }
 
-  async function run(action: () => Promise<unknown>) {
+  async function handleToggleActive(coupon: AdminCoupon) {
     setActionError(null);
+    setTogglingId(coupon.id);
     try {
-      await action();
+      await updateAdminCoupon(coupon.id, { isActive: !coupon.isActive });
+      showToast(coupon.isActive ? 'Đã tắt mã giảm giá.' : 'Đã bật mã giảm giá.', 'success');
       coupons.reload();
     } catch (error) {
-      setActionError(error instanceof ApiRequestError ? error.message : 'Thao tác thất bại');
+      const msg = error instanceof ApiRequestError ? error.message : 'Thao tác thất bại';
+      setActionError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setTogglingId(null);
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmitting(true);
+    setFormError(null);
+
     const fields = {
       code: form.code.trim(),
       promotionId: form.promotionId,
@@ -115,141 +152,79 @@ export function AdminCouponsPage() {
       usageLimitPerCustomer: limitOrNull(form.usageLimitPerCustomer),
       isActive: form.isActive,
     };
-    const action = editing ? updateAdminCoupon(editing.id, fields) : createAdminCoupon(fields);
-    action
-      .then(() => {
-        setFormOpen(false);
-        setEditing(null);
-        coupons.reload();
-      })
-      .catch((error: unknown) => {
-        setActionError(error instanceof ApiRequestError ? error.message : 'Lưu mã thất bại');
-      })
-      .finally(() => setSubmitting(false));
+
+    try {
+      setSubmitting(true);
+      if (editing) {
+        await updateAdminCoupon(editing.id, fields);
+        showToast('Đã cập nhật mã giảm giá.', 'success');
+      } else {
+        await createAdminCoupon(fields);
+        showToast('Đã tạo mã giảm giá.', 'success');
+      }
+      setFormOpen(false);
+      setEditing(null);
+      coupons.reload();
+    } catch (error) {
+      setFormError(error instanceof ApiRequestError ? error.message : 'Lưu mã thất bại');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!confirmDelete) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteAdminCoupon(confirmDelete.id);
+      showToast(`Đã xóa mã "${confirmDelete.code}".`, 'success');
+      setConfirmDelete(null);
+      coupons.reload();
+    } catch (error) {
+      const msg = error instanceof ApiRequestError ? error.message : 'Xóa mã thất bại';
+      setActionError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setDeleting(false);
+    }
   }
 
   return (
-    <div className="page admin-page">
-      <div className="admin-page__header">
-        <h1>Mã giảm giá</h1>
-        <button type="button" className="button button--primary" onClick={openCreate}>
-          Thêm mã
-        </button>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-semibold text-forest-deep m-0">
+            Mã giảm giá
+          </h1>
+          <p className="mt-1 text-sm text-text-muted m-0">
+            Phát hành mã coupon gắn với chương trình khuyến mãi và theo dõi lượt sử dụng.
+          </p>
+        </div>
+        <Button onClick={openCreate}>Thêm mã</Button>
       </div>
 
-      <div className="staff-toolbar">
-        <div className="form-field">
-          <label htmlFor="coupon-status-filter">Trạng thái</label>
-          <select
-            id="coupon-status-filter"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value as AdminStatusFilter);
-              setPage(1);
-            }}
-          >
-            {STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="flex flex-wrap items-end gap-4 rounded-[14px] border border-border bg-surface p-4">
+        <Select
+          id="coupon-status-filter"
+          label="Trạng thái"
+          wrapperClassName="w-48"
+          options={STATUS_OPTIONS}
+          value={status}
+          onChange={(event) => {
+            setStatus(event.target.value as AdminStatusFilter);
+            setPage(1);
+          }}
+        />
       </div>
 
       {actionError ? (
-        <p className="error-text" role="alert">
+        <div
+          role="alert"
+          className="rounded-[12px] border border-danger bg-surface px-4 py-3 text-sm font-medium text-danger"
+        >
           {actionError}
-        </p>
-      ) : null}
-
-      {formOpen ? (
-        <form className="admin-panel" onSubmit={handleSubmit}>
-          <h2>{editing ? 'Sửa mã giảm giá' : 'Thêm mã giảm giá'}</h2>
-          <div className="form-grid">
-            <div className="form-field">
-              <label htmlFor="coupon-code">Mã</label>
-              <input
-                id="coupon-code"
-                required
-                maxLength={50}
-                value={form.code}
-                onChange={(event) => setForm({ ...form, code: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="coupon-promotion">Chương trình</label>
-              <select
-                id="coupon-promotion"
-                required
-                value={form.promotionId}
-                onChange={(event) => setForm({ ...form, promotionId: event.target.value })}
-              >
-                <option value="" disabled>
-                  Chọn chương trình
-                </option>
-                {(promotions.data ?? []).map((promotion) => (
-                  <option key={promotion.id} value={promotion.id}>
-                    {promotion.name}
-                  </option>
-                ))}
-                {editing &&
-                form.promotionId &&
-                !(promotions.data ?? []).some((promo) => promo.id === form.promotionId) ? (
-                  <option value={form.promotionId}>{editing.promotionName || 'Hiện tại'}</option>
-                ) : null}
-              </select>
-            </div>
-            <div className="form-field">
-              <label htmlFor="coupon-total-limit">Giới hạn tổng lượt dùng (trống = không)</label>
-              <input
-                id="coupon-total-limit"
-                type="number"
-                min={1}
-                value={form.usageLimitTotal}
-                onChange={(event) => setForm({ ...form, usageLimitTotal: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="coupon-customer-limit">Giới hạn mỗi khách (trống = không)</label>
-              <input
-                id="coupon-customer-limit"
-                type="number"
-                min={1}
-                value={form.usageLimitPerCustomer}
-                onChange={(event) =>
-                  setForm({ ...form, usageLimitPerCustomer: event.target.value })
-                }
-              />
-            </div>
-            <div className="form-field">
-              <label className="checkbox" htmlFor="coupon-active">
-                <input
-                  id="coupon-active"
-                  type="checkbox"
-                  checked={form.isActive}
-                  onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
-                />
-                Đang bật
-              </label>
-            </div>
-          </div>
-          <div className="admin-form__actions">
-            <button type="submit" className="button button--primary" disabled={submitting}>
-              {submitting ? 'Đang lưu…' : 'Lưu mã'}
-            </button>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => {
-                setFormOpen(false);
-                setEditing(null);
-              }}
-            >
-              Hủy
-            </button>
-          </div>
-        </form>
+        </div>
       ) : null}
 
       {coupons.status === 'loading' ? (
@@ -265,156 +240,282 @@ export function AdminCouponsPage() {
         <StateBlock title="Chưa có mã" description="Tạo mã giảm giá gắn vào một chương trình." />
       ) : (
         <>
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Mã</th>
-                <th>Chương trình</th>
-                <th>Giới hạn</th>
-                <th>Đã dùng</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Mã</TableHead>
+                <TableHead>Chương trình</TableHead>
+                <TableHead>Giới hạn</TableHead>
+                <TableHead>Đã dùng</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead>Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {coupons.data!.items.map((coupon) => (
-                <tr key={coupon.id}>
-                  <td>
-                    <strong>{coupon.code}</strong>
-                  </td>
-                  <td className="muted">{coupon.promotionName || '—'}</td>
-                  <td className="muted">
+                <TableRow key={coupon.id}>
+                  <TableCell>
+                    <strong className="font-mono text-forest-deep">{coupon.code}</strong>
+                  </TableCell>
+                  <TableCell className="text-text-muted">{coupon.promotionName || '—'}</TableCell>
+                  <TableCell className="text-text-muted">
                     {coupon.usageLimitTotal != null ? `Tổng ${coupon.usageLimitTotal}` : '∞'}
                     {' · '}
                     {coupon.usageLimitPerCustomer != null
                       ? `${coupon.usageLimitPerCustomer}/khách`
                       : '∞/khách'}
-                  </td>
-                  <td>{coupon.usageCount}</td>
-                  <td>
+                  </TableCell>
+                  <TableCell>{coupon.usageCount}</TableCell>
+                  <TableCell>
                     {coupon.isDeleted ? (
-                      <span className="status status--cancelled">Đã xóa</span>
+                      <Badge variant="sale">Đã xóa</Badge>
                     ) : coupon.isActive ? (
-                      <span className="status status--delivered">Đang bật</span>
+                      <Badge variant="sage">Đang bật</Badge>
                     ) : (
-                      <span className="status status--pending">Đang tắt</span>
+                      <Badge variant="gold">Đang tắt</Badge>
                     )}
-                  </td>
-                  <td>
-                    <div className="admin-table__actions">
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => openHistory(coupon)}
-                      >
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => openHistory(coupon)}>
                         Lượt dùng
-                      </button>
+                      </Button>
                       {!coupon.isDeleted ? (
                         <>
-                          <button
-                            type="button"
-                            className="link-button"
-                            onClick={() => openEdit(coupon)}
-                          >
+                          <Button variant="ghost" size="sm" onClick={() => openEdit(coupon)}>
                             Sửa
-                          </button>
-                          <button
-                            type="button"
-                            className="link-button"
-                            onClick={() =>
-                              void run(() =>
-                                updateAdminCoupon(coupon.id, { isActive: !coupon.isActive }),
-                              )
-                            }
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={togglingId === coupon.id}
+                            onClick={() => void handleToggleActive(coupon)}
                           >
                             {coupon.isActive ? 'Tắt' : 'Bật'}
-                          </button>
-                          <button
-                            type="button"
-                            className="link-button link-button--danger"
-                            onClick={() => {
-                              if (!window.confirm('Xóa mã này? Mã sẽ được giải phóng để dùng lại.'))
-                                return;
-                              void run(() => deleteAdminCoupon(coupon.id));
-                            }}
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => setConfirmDelete(coupon)}
                           >
                             Xóa
-                          </button>
+                          </Button>
                         </>
                       ) : null}
                     </div>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           {coupons.data && coupons.data.meta.totalPages > 1 ? (
             <Pagination meta={coupons.data.meta} onPageChange={setPage} />
           ) : null}
         </>
       )}
 
-      {historyFor ? (
-        <section className="admin-panel" aria-labelledby="redemption-history-heading">
-          <div className="admin-page__header">
-            <h2 id="redemption-history-heading">Lượt dùng mã {historyFor.code}</h2>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => setHistoryFor(null)}
+      <Dialog
+        open={formOpen}
+        onClose={() => {
+          if (!submitting) {
+            setFormOpen(false);
+            setEditing(null);
+          }
+        }}
+        title={editing ? 'Sửa mã giảm giá' : 'Thêm mã giảm giá'}
+        maxWidthClassName="max-w-lg"
+      >
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-[10px] border border-danger bg-surface px-3.5 py-2.5 text-sm font-medium text-danger"
             >
-              Đóng
-            </button>
-          </div>
-          {redemptions.status === 'loading' ? (
-            <StateBlock title="Đang tải lượt dùng…" />
-          ) : redemptions.status === 'error' ? (
-            <StateBlock
-              title="Không tải được lượt dùng"
-              description={redemptions.error?.message}
-              actionLabel="Thử lại"
-              onAction={redemptions.reload}
-            />
-          ) : (redemptions.data?.items.length ?? 0) === 0 ? (
-            <p className="muted">Chưa có lượt dùng nào.</p>
-          ) : (
-            <>
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>Đơn hàng</th>
-                    <th>Số tiền giảm</th>
-                    <th>Trạng thái</th>
-                    <th>Thời gian</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {redemptions.data!.items.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.orderNo}</td>
-                      <td>{formatVnd(row.discountAmount)}</td>
-                      <td>
-                        {row.status === 'applied' ? (
-                          <span className="status status--delivered">Đã áp dụng</span>
-                        ) : (
-                          <span className="status status--cancelled">Đã giải phóng</span>
-                        )}
-                      </td>
-                      <td className="muted">
-                        {formatDateTime(row.createdAt)}
-                        {row.releasedAt ? ` → ${formatDateTime(row.releasedAt)}` : ''}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {redemptions.data && redemptions.data.meta.totalPages > 1 ? (
-                <Pagination meta={redemptions.data.meta} onPageChange={setHistoryPage} />
+              {formError}
+            </div>
+          ) : null}
+
+          <Input
+            id="coupon-code"
+            label="Mã"
+            required
+            maxLength={50}
+            placeholder="VD: SUMMER20"
+            value={form.code}
+            onChange={(event) => setForm({ ...form, code: event.target.value })}
+          />
+
+          <div className="space-y-1">
+            <Select
+              id="coupon-promotion"
+              label="Chương trình"
+              required
+              value={form.promotionId}
+              onChange={(event) => setForm({ ...form, promotionId: event.target.value })}
+            >
+              <option value="" disabled>
+                Chọn chương trình
+              </option>
+              {(promotions.data ?? []).map((promotion) => (
+                <option key={promotion.id} value={promotion.id}>
+                  {promotion.name}
+                  {promotion.isActive ? '' : ' (Đang tắt)'}
+                </option>
+              ))}
+              {editing &&
+              form.promotionId &&
+              !(promotions.data ?? []).some((promo) => promo.id === form.promotionId) ? (
+                <option value={form.promotionId}>{editing.promotionName || 'Hiện tại'}</option>
               ) : null}
-            </>
-          )}
-        </section>
-      ) : null}
+            </Select>
+            {promotions.status === 'error' ? (
+              <p className="text-xs text-danger m-0">
+                Không tải được danh sách chương trình.{' '}
+                <button type="button" className="underline" onClick={promotions.reload}>
+                  Thử lại
+                </button>
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              id="coupon-total-limit"
+              label="Giới hạn tổng lượt dùng"
+              hint="Trống = không giới hạn"
+              type="number"
+              min={1}
+              value={form.usageLimitTotal}
+              onChange={(event) => setForm({ ...form, usageLimitTotal: event.target.value })}
+            />
+            <Input
+              id="coupon-customer-limit"
+              label="Giới hạn mỗi khách"
+              hint="Trống = không giới hạn"
+              type="number"
+              min={1}
+              value={form.usageLimitPerCustomer}
+              onChange={(event) =>
+                setForm({ ...form, usageLimitPerCustomer: event.target.value })
+              }
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-forest-deep">
+            <input
+              id="coupon-active"
+              type="checkbox"
+              className="accent-forest"
+              checked={form.isActive}
+              onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
+            />
+            Đang bật mã giảm giá
+          </label>
+
+          <div className="flex flex-wrap justify-end gap-2.5 border-t border-border pt-4">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setFormOpen(false);
+                setEditing(null);
+              }}
+              disabled={submitting}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? 'Đang lưu…' : 'Lưu mã'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog
+        open={confirmDelete !== null}
+        onClose={() => {
+          if (!deleting) setConfirmDelete(null);
+        }}
+        title="Xóa mã giảm giá"
+        description={
+          confirmDelete
+            ? `Bạn có chắc muốn xóa mã "${confirmDelete.code}"? Mã sẽ được giải phóng để dùng lại.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setConfirmDelete(null)} disabled={deleting}>
+              Hủy
+            </Button>
+            <Button variant="danger" onClick={() => void handleConfirmDelete()} disabled={deleting}>
+              {deleting ? 'Đang xóa…' : 'Xác nhận xóa'}
+            </Button>
+          </>
+        }
+      >
+        <p className="m-0 text-sm text-text-muted">
+          Các đơn hàng cũ đã sử dụng mã này vẫn giữ nguyên lịch sử đối chiếu.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={historyFor !== null}
+        onClose={() => setHistoryFor(null)}
+        title={historyFor ? `Lượt dùng mã ${historyFor.code}` : 'Lượt dùng mã'}
+        maxWidthClassName="max-w-2xl"
+        footer={
+          <Button variant="outline" onClick={() => setHistoryFor(null)}>
+            Đóng
+          </Button>
+        }
+      >
+        {redemptions.status === 'loading' ? (
+          <StateBlock title="Đang tải lượt dùng…" />
+        ) : redemptions.status === 'error' ? (
+          <StateBlock
+            title="Không tải được lượt dùng"
+            description={redemptions.error?.message}
+            actionLabel="Thử lại"
+            onAction={redemptions.reload}
+          />
+        ) : (redemptions.data?.items.length ?? 0) === 0 ? (
+          <p className="m-0 text-sm text-text-muted">Chưa có lượt dùng nào.</p>
+        ) : (
+          <div className="space-y-4">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Đơn hàng</TableHead>
+                  <TableHead>Số tiền giảm</TableHead>
+                  <TableHead>Trạng thái</TableHead>
+                  <TableHead>Thời gian</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {redemptions.data!.items.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="font-mono text-forest-deep">{row.orderNo}</TableCell>
+                    <TableCell>{formatVnd(row.discountAmount)}</TableCell>
+                    <TableCell>
+                      {row.status === 'applied' ? (
+                        <Badge variant="sage">Đã áp dụng</Badge>
+                      ) : (
+                        <Badge variant="sale">Đã giải phóng</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-text-muted">
+                      {formatDateTime(row.createdAt)}
+                      {row.releasedAt ? ` → ${formatDateTime(row.releasedAt)}` : ''}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {redemptions.data && redemptions.data.meta.totalPages > 1 ? (
+              <Pagination meta={redemptions.data.meta} onPageChange={setHistoryPage} />
+            ) : null}
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }
