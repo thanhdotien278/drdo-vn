@@ -6,6 +6,20 @@ const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL ?? '/api';
  */
 let accessToken: string | null = null;
 let refreshInFlight: Promise<{ token: string; user: unknown } | null> | null = null;
+const sessionLostListeners = new Set<() => void>();
+
+export function onAuthSessionLost(listener: () => void): () => void {
+  sessionLostListeners.add(listener);
+  return () => {
+    sessionLostListeners.delete(listener);
+  };
+}
+
+function notifySessionLost(): void {
+  for (const listener of sessionLostListeners) {
+    listener();
+  }
+}
 
 export function getAuthToken(): string | null {
   return accessToken;
@@ -45,6 +59,7 @@ const SKIP_REFRESH_PATHS = new Set([
   '/auth/login',
   '/auth/register',
   '/auth/refresh',
+  '/auth/logout',
   '/auth/password',
   '/auth/forgot-password',
   '/auth/reset-password',
@@ -124,6 +139,8 @@ export async function apiRequest<T>(
     const refreshed = await refreshSessionRequest();
     if (refreshed) {
       response = await send(refreshed.token);
+    } else {
+      notifySessionLost();
     }
   }
 
@@ -175,6 +192,8 @@ export async function apiUpload<T>(
     const refreshed = await refreshSessionRequest();
     if (refreshed) {
       response = await send(refreshed.token);
+    } else {
+      notifySessionLost();
     }
   }
 

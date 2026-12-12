@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
+import { Button, Input } from '../components/ui';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -38,53 +39,59 @@ export function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <p className="eyebrow">Chào mừng trở lại</p>
-        <h1>Đăng nhập</h1>
-        <p className="auth-card__lead">
+    <div className="mx-auto flex min-h-[calc(100vh-180px)] w-full max-w-md items-center px-4 py-12">
+      <div className="w-full rounded-[20px] border border-border bg-surface p-6 sm:p-8 shadow-sm">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted m-0 mb-2">
+          Chào mừng trở lại
+        </p>
+        <h1 className="font-display text-3xl font-semibold text-forest-deep m-0 mb-2">
+          Đăng nhập
+        </h1>
+        <p className="text-sm text-text-muted m-0 mb-6">
           Đăng nhập để theo dõi đơn hàng và thanh toán nhanh hơn.
         </p>
 
-        <form className="auth-form" onSubmit={handleSubmit} noValidate={false}>
-          <div className="form-field">
-            <label htmlFor="login-email">Email</label>
-            <input
-              id="login-email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="login-password">Mật khẩu</label>
-            <input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </div>
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate={false}>
+          <Input
+            id="login-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+
+          <Input
+            id="login-password"
+            label="Mật khẩu"
+            type="password"
+            autoComplete="current-password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
 
           {error ? (
-            <p className="error-text" role="alert">
+            <p className="text-sm font-medium text-danger m-0" role="alert">
               {error}
             </p>
           ) : null}
 
-          <button className="button button--primary button--lg button--full" type="submit" disabled={submitting}>
+          <Button type="submit" size="lg" fullWidth disabled={submitting}>
             {submitting ? 'Đang đăng nhập…' : 'Đăng nhập'}
-          </button>
+          </Button>
         </form>
 
-        <p className="auth-card__footer">
-          <Link to="/forgot-password">Quên mật khẩu?</Link> · Chưa có tài khoản?{' '}
-          <Link to="/register">Đăng ký ngay</Link>
+        <p className="mt-6 text-center text-sm text-text-muted m-0">
+          <Link className="font-medium text-forest hover:underline" to="/forgot-password">
+            Quên mật khẩu?
+          </Link>{' '}
+          · Chưa có tài khoản?{' '}
+          <Link className="font-medium text-forest hover:underline" to="/register">
+            Đăng ký ngay
+          </Link>
         </p>
       </div>
     </div>

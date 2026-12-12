@@ -5,7 +5,7 @@ import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { CartProvider } from './cart/CartContext';
 import { WishlistProvider } from './wishlist/WishlistContext';
-import './styles/global.css';
+import './styles/index.css';
 
 const container = document.getElementById('root');
 if (!container) {

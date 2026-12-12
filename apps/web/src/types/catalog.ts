@@ -31,6 +31,9 @@ export interface ProductListItem {
   price: number;
   salePrice: number | null;
   effectivePrice: number;
+  minPrice?: number;
+  maxPrice?: number;
+  hasMultiplePrices?: boolean;
   discountPercent: number;
   images: ProductImage[];
   category: Category | null;
@@ -40,6 +43,22 @@ export interface ProductListItem {
   ratingAverage: number;
   ratingCount: number;
   volume: string;
+  skinTypes?: string[];
+}
+
+export interface ProductVariant {
+  id: string;
+  sku: string;
+  label: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  discountPercent: number;
+  availableStock: number;
+  inStock: boolean;
+  imageUrl: string;
+  isActive: boolean;
+  displayOrder: number;
 }
 
 export interface ProductDetail extends ProductListItem {
@@ -48,6 +67,7 @@ export interface ProductDetail extends ProductListItem {
   benefits: string[];
   usageInstructions: string;
   skinTypes: string[];
+  variants: ProductVariant[];
 }
 
 export interface PageMeta {

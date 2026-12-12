@@ -14,17 +14,31 @@ export function AccountSidebar() {
   }
 
   return (
-    <nav className="account-nav" aria-label="Tài khoản">
+    <nav
+      className="flex w-full shrink-0 flex-row gap-1.5 overflow-x-auto rounded-[14px] border border-border bg-surface p-2.5 lg:w-60 lg:flex-col"
+      aria-label="Tài khoản"
+    >
       {ACCOUNT_NAV_ITEMS.map(({ to, label, Icon }) => (
-        <NavLink key={to} to={to} className="account-nav__link">
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) =>
+            [
+              'flex items-center gap-2.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-sm font-medium transition-colors',
+              isActive
+                ? 'bg-sage-50 text-forest-dark'
+                : 'text-forest-deep hover:bg-sand/50',
+            ].join(' ')
+          }
+        >
           <Icon />
           <span>{label}</span>
         </NavLink>
       ))}
-      <hr className="account-nav__divider" role="separator" />
+      <hr className="hidden lg:block my-1.5 border-border" role="separator" />
       <button
         type="button"
-        className="account-nav__link account-nav__link--danger"
+        className="flex items-center gap-2.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-left text-sm font-medium text-danger hover:bg-danger/10 transition-colors"
         onClick={handleLogout}
       >
         <LogoutIcon />
@@ -35,12 +49,12 @@ export function AccountSidebar() {
 }
 
 export function AccountContent({ children }: { children: ReactNode }) {
-  return <div className="account-content">{children}</div>;
+  return <div className="min-w-0 flex-1">{children}</div>;
 }
 
 export function AccountLayout() {
   return (
-    <PageContainer className="page account-layout">
+    <PageContainer className="py-8 flex flex-col gap-6 lg:flex-row lg:items-start">
       <AccountSidebar />
       <AccountContent>
         <Outlet />

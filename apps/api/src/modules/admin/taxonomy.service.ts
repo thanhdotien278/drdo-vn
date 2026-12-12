@@ -85,6 +85,21 @@ async function findTaxonomy(kind: TaxonomyKind, id: string): Promise<CategoryDoc
   return doc as CategoryDocument | BrandDocument;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function rethrowConflict(error: unknown, kind: TaxonomyKind): never {
+  const err = error as { code?: number; keyPattern?: Record<string, unknown> } | null;
+  if (err?.code === 11000) {
+    if (err.keyPattern?.name) {
+      throw new ApiError(409, 'NAME_TAKEN', `Tên ${CONFIGS[kind].entityLabel} đã được sử dụng`);
+    }
+    throw new ApiError(409, 'SLUG_TAKEN', 'Slug đã được sử dụng');
+  }
+  throw error;
+}
+
 async function assertUniqueSlug(kind: TaxonomyKind, slug: string, excludeId?: string): Promise<void> {
   const taken = await CONFIGS[kind].model.exists({
     slug,
@@ -92,6 +107,17 @@ async function assertUniqueSlug(kind: TaxonomyKind, slug: string, excludeId?: st
   });
   if (taken) {
     throw new ApiError(409, 'SLUG_TAKEN', 'Slug đã được sử dụng');
+  }
+}
+
+async function assertUniqueName(kind: TaxonomyKind, name: string, excludeId?: string): Promise<void> {
+  const taken = await CONFIGS[kind].model.exists({
+    name: new RegExp(`^${escapeRegExp(name.trim())}$`, 'i'),
+    isDeleted: false,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  });
+  if (taken) {
+    throw new ApiError(409, 'NAME_TAKEN', `Tên ${CONFIGS[kind].entityLabel} đã được sử dụng`);
   }
 }
 
@@ -105,42 +131,52 @@ export async function listAdminBrands(): Promise<AdminBrandDto[]> {
   return docs.map(toAdminBrandDto);
 }
 
-export async function createAdminCategory(
+async function createTaxonomy<T extends AdminCategoryDto | AdminBrandDto>(
+  kind: TaxonomyKind,
+  input: unknown,
+  actor: AuditActorInput,
+): Promise<T> {
+  const config = CONFIGS[kind];
+  const data = parseInput(
+    kind === 'category' ? categoryCreateSchema : brandCreateSchema,
+    input,
+  );
+  const slug = slugify(data.slug ?? data.name);
+  if (!slug) {
+    throw ApiError.badRequest('Slug không hợp lệ');
+  }
+  await assertUniqueSlug(kind, slug);
+  await assertUniqueName(kind, data.name);
+
+  let doc: CategoryDocument | BrandDocument;
+  try {
+    doc = (await config.model.create({ ...data, slug })) as CategoryDocument | BrandDocument;
+  } catch (error) {
+    rethrowConflict(error, kind);
+  }
+
+  await recordAudit({
+    actor,
+    action: `${kind}.create`,
+    entityType: kind,
+    entityId: doc._id,
+    nextValue: { name: doc.name, slug: doc.slug, isActive: doc.isActive },
+  });
+  return config.toDto(doc as never) as T;
+}
+
+export function createAdminCategory(
   input: unknown,
   actor: AuditActorInput,
 ): Promise<AdminCategoryDto> {
-  const data = parseInput(categoryCreateSchema, input);
-  const slug = slugify(data.slug ?? data.name);
-  await assertUniqueSlug('category', slug);
-
-  const doc = await CategoryModel.create({ ...data, slug });
-  await recordAudit({
-    actor,
-    action: 'category.create',
-    entityType: 'category',
-    entityId: doc._id,
-    nextValue: { name: doc.name, slug: doc.slug, isActive: doc.isActive },
-  });
-  return toAdminCategoryDto(doc);
+  return createTaxonomy<AdminCategoryDto>('category', input, actor);
 }
 
-export async function createAdminBrand(
+export function createAdminBrand(
   input: unknown,
   actor: AuditActorInput,
 ): Promise<AdminBrandDto> {
-  const data = parseInput(brandCreateSchema, input);
-  const slug = slugify(data.slug ?? data.name);
-  await assertUniqueSlug('brand', slug);
-
-  const doc = await BrandModel.create({ ...data, slug });
-  await recordAudit({
-    actor,
-    action: 'brand.create',
-    entityType: 'brand',
-    entityId: doc._id,
-    nextValue: { name: doc.name, slug: doc.slug, isActive: doc.isActive },
-  });
-  return toAdminBrandDto(doc);
+  return createTaxonomy<AdminBrandDto>('brand', input, actor);
 }
 
 const TAXONOMY_FIELDS = [
@@ -172,6 +208,10 @@ async function updateTaxonomy(
   const previousValue: Record<string, unknown> = {};
   const nextValue: Record<string, unknown> = {};
 
+  if (data.name !== undefined && data.name.toLowerCase() !== doc.name.toLowerCase()) {
+    await assertUniqueName(kind, data.name, String(doc._id));
+  }
+
   for (const field of TAXONOMY_FIELDS) {
     const next = (data as Record<string, unknown>)[field];
     if (next === undefined) continue;
@@ -185,6 +225,9 @@ async function updateTaxonomy(
 
   if (data.slug !== undefined) {
     const slug = slugify(data.slug);
+    if (!slug) {
+      throw ApiError.badRequest('Slug không hợp lệ');
+    }
     if (slug !== doc.slug) {
       await assertUniqueSlug(kind, slug, String(doc._id));
       previousValue.slug = doc.slug;
@@ -197,7 +240,11 @@ async function updateTaxonomy(
     return config.toDto(doc as never) as AdminCategoryDto | AdminBrandDto;
   }
 
-  await doc.save();
+  try {
+    await doc.save();
+  } catch (error) {
+    rethrowConflict(error, kind);
+  }
 
   if (previousValue.isActive !== undefined) {
     await recordAudit({

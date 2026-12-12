@@ -6,6 +6,12 @@ import { WishlistButton } from './WishlistButton';
 export function ProductCard({ product }: { product: ProductListItem }) {
   const image = product.images.find((item) => item.isPrimary) ?? product.images[0];
   const lowStock = product.inStock && product.availableStock <= 5;
+  const skinChips = (product.skinTypes ?? []).slice(0, 2);
+  const showRange =
+    Boolean(product.hasMultiplePrices) &&
+    product.minPrice !== undefined &&
+    product.maxPrice !== undefined &&
+    product.minPrice < product.maxPrice;
 
   return (
     <article className="product-card">
@@ -16,10 +22,11 @@ export function ProductCard({ product }: { product: ProductListItem }) {
           ) : (
             <div className="product-card__media-placeholder" aria-hidden="true" />
           )}
-          {product.discountPercent > 0 ? (
+          {!product.inStock ? (
+            <span className="badge badge--muted">Hết hàng</span>
+          ) : product.discountPercent > 0 ? (
             <span className="badge badge--sale">-{product.discountPercent}%</span>
           ) : null}
-          {!product.inStock ? <span className="badge badge--muted">Hết hàng</span> : null}
         </div>
         <div className="product-card__body">
           <p className="product-card__brand">{product.brand?.name ?? 'Không rõ thương hiệu'}</p>
@@ -32,11 +39,28 @@ export function ProductCard({ product }: { product: ProductListItem }) {
               </span>
             ) : null}
           </p>
+          {skinChips.length > 0 ? (
+            <div className="product-card__chips" aria-label="Loại da phù hợp">
+              {skinChips.map((skin) => (
+                <span key={skin} className="product-card__chip">
+                  {skin}
+                </span>
+              ))}
+            </div>
+          ) : null}
           <p className="product-card__price">
-            <span className="price price--current">{formatVnd(product.effectivePrice)}</span>
-            {product.effectivePrice < product.price ? (
-              <span className="price price--original">{formatVnd(product.price)}</span>
-            ) : null}
+            {showRange ? (
+              <span className="price price--current">
+                {formatVnd(product.minPrice!)} – {formatVnd(product.maxPrice!)}
+              </span>
+            ) : (
+              <>
+                <span className="price price--current">{formatVnd(product.effectivePrice)}</span>
+                {product.effectivePrice < product.price ? (
+                  <span className="price price--original">{formatVnd(product.price)}</span>
+                ) : null}
+              </>
+            )}
           </p>
           {lowStock ? <p className="product-card__stock">Chỉ còn {product.availableStock} sản phẩm</p> : null}
         </div>

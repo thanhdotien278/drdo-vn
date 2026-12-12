@@ -438,13 +438,87 @@ test('admin edits price/stock, toggles active state, soft deletes — storefront
   assert.equal(del.status, 200);
   assert.equal((await api('GET', `/api/products/${product.slug}`, {})).status, 404);
 
-  // Deleting frees the slug for a replacement product.
+  // Deleting frees the slug and variant SKUs for a replacement product.
   const reuse = await api('POST', '/api/admin/products', {
     token: adminToken,
     body: { name: 'Toner Trà Xanh', sku: 'toner-green-v2', price: 260_000, stockOnHand: 5, category: categoryId, brand: brandId },
   });
   assert.equal(reuse.status, 201, JSON.stringify(reuse.body));
   assert.equal((reuse.body.data as { slug: string }).slug, 'toner-tra-xanh');
+});
+
+test('admin manages multi-variant products, enforces SKU uniqueness, and releases SKUs on soft-delete', async () => {
+  const created = await api('POST', '/api/admin/products', {
+    token: adminToken,
+    body: {
+      name: 'Serum Hoa Cúc',
+      category: categoryId,
+      brand: brandId,
+      variants: [
+        { sku: 'ser-hc-30', label: '30ml', price: 320_000, salePrice: 280_000, stockOnHand: 10 },
+        { sku: 'ser-hc-50', label: '50ml', price: 480_000, stockOnHand: 5 },
+      ],
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const data = created.body.data as {
+    id: string;
+    effectivePrice: number;
+    availableStock: number;
+    variants: Array<{ id: string; sku: string; label: string; effectivePrice: number }>;
+  };
+  assert.equal(data.variants.length, 2);
+  assert.equal(data.variants[0].sku, 'SER-HC-30');
+  assert.equal(data.variants[0].effectivePrice, 280_000);
+  assert.equal(data.effectivePrice, 280_000);
+  assert.equal(data.availableStock, 15);
+
+  const dupInSame = await api('POST', '/api/admin/products', {
+    token: adminToken,
+    body: {
+      name: 'Serum Trùng SKU',
+      category: categoryId,
+      brand: brandId,
+      variants: [
+        { sku: 'DUP-1', label: '30ml', price: 100_000, stockOnHand: 1 },
+        { sku: 'dup-1', label: '50ml', price: 150_000, stockOnHand: 1 },
+      ],
+    },
+  });
+  assert.equal(dupInSame.status, 409);
+  assert.equal(errorCode(dupInSame.body), 'SKU_TAKEN');
+
+  const dupAcross = await api('POST', '/api/admin/products', {
+    token: adminToken,
+    body: {
+      name: 'Serum Khác',
+      category: categoryId,
+      brand: brandId,
+      variants: [{ sku: 'SER-HC-50', label: '50ml', price: 200_000, stockOnHand: 2 }],
+    },
+  });
+  assert.equal(dupAcross.status, 409);
+  assert.equal(errorCode(dupAcross.body), 'SKU_TAKEN');
+
+  const emptyVariants = await api('PATCH', `/api/admin/products/${data.id}`, {
+    token: adminToken,
+    body: { variants: [] },
+  });
+  assert.equal(emptyVariants.status, 400);
+
+  const deleted = await api('DELETE', `/api/admin/products/${data.id}`, { token: adminToken });
+  assert.equal(deleted.status, 200);
+
+  const reused = await api('POST', '/api/admin/products', {
+    token: adminToken,
+    body: {
+      name: 'Serum Hoa Cúc Mới',
+      category: categoryId,
+      brand: brandId,
+      variants: [{ sku: 'SER-HC-30', label: '30ml', price: 330_000, stockOnHand: 8 }],
+    },
+  });
+  assert.equal(reused.status, 201, JSON.stringify(reused.body));
 });
 
 test('product mutations are audited; failures are not', async () => {
@@ -617,6 +691,27 @@ test('category and brand CRUD with delete-in-use protection and audit', async ()
   const brandAudits = await auditEntries({ entityType: 'brand', entityId: brandDoc.id });
   assert.ok(brandAudits.some((entry) => entry.action === 'brand.delete'));
 
+  // Duplicate slug and duplicate name (even with custom slug) are rejected with 409.
+  const dupSlug = await api('POST', '/api/admin/categories', {
+    token: adminToken,
+    body: { name: 'Danh mục khác', slug: 'test-category' },
+  });
+  assert.equal(dupSlug.status, 409);
+  assert.equal(errorCode(dupSlug.body), 'SLUG_TAKEN');
+
+  const dupName = await api('POST', '/api/admin/brands', {
+    token: adminToken,
+    body: { name: 'test brand', slug: 'test-brand-2' },
+  });
+  assert.equal(dupName.status, 409);
+  assert.equal(errorCode(dupName.body), 'NAME_TAKEN');
+
+  const invalidSlug = await api('POST', '/api/admin/categories', {
+    token: adminToken,
+    body: { name: '---' },
+  });
+  assert.equal(invalidSlug.status, 400);
+
   // Public storefront keeps serving active taxonomies only.
   const publicCats = await api('GET', '/api/categories', {});
   const slugs = (publicCats.body.data as Array<{ slug: string }>).map((c) => c.slug);
@@ -662,24 +757,41 @@ test('customer profile includes order history; blocking removes API access, unbl
   const profile = await api('GET', `/api/admin/customers/${customer2Id}`, { token: adminToken });
   assert.equal(profile.status, 200);
   const detail = profile.body.data as {
-    customer: { email: string };
+    customer: { email: string; orderCount?: number };
     orders: Array<{ orderNo: string }>;
   };
   assert.equal(detail.customer.email, 'cust2@test.dev');
   assert.ok(detail.orders.some((order) => order.orderNo === orderNo));
+  assert.equal(detail.customer.orderCount, detail.orders.length);
 
-  // Block — login and a previously issued token must both fail.
+  // Verify orderCount appears in list and status filter works.
+  const cust2List = await api('GET', '/api/admin/customers?q=cust2@&status=active', { token: adminToken });
+  assert.equal(cust2List.status, 200);
+  assert.equal((cust2List.body.data as Array<{ orderCount?: number }>)[0].orderCount, detail.orders.length);
+
+  const { RefreshSessionModel } = await import('../../models/RefreshSession.js');
+  assert.ok((await RefreshSessionModel.countDocuments({ userId: customer2Id, revokedAt: null })) >= 1);
+
+  // Block — login, refresh sessions, and previously issued tokens must all fail.
   const block = await api('PATCH', `/api/admin/customers/${customer2Id}/status`, {
     token: adminToken,
     body: { status: 'blocked', note: 'Giả lập gian lận' },
   });
   assert.equal(block.status, 200);
   assert.equal((block.body.data as { status: string }).status, 'blocked');
+  assert.equal(await RefreshSessionModel.countDocuments({ userId: customer2Id, revokedAt: null }), 0);
 
   assert.equal(await loginExpectFailure('cust2@test.dev'), 403);
   const blockedCall = await api('GET', '/api/orders', { token: cust2Token });
   assert.equal(blockedCall.status, 401);
   assert.equal(errorCode(blockedCall.body), 'ACCOUNT_BLOCKED');
+
+  // No-op block must not write a duplicate AuditLog entry.
+  const noopBlock = await api('PATCH', `/api/admin/customers/${customer2Id}/status`, {
+    token: adminToken,
+    body: { status: 'blocked', note: 'Lặp lại' },
+  });
+  assert.equal(noopBlock.status, 200);
 
   const audits = await auditEntries({ entityType: 'user', entityId: customer2Id });
   const statusChanges = audits.filter((entry) => entry.action === 'customer.status_change');
@@ -687,6 +799,10 @@ test('customer profile includes order history; blocking removes API access, unbl
   assert.deepEqual(statusChanges[0].previousValue, { status: 'active' });
   assert.deepEqual(statusChanges[0].nextValue, { status: 'blocked' });
   assert.equal(statusChanges[0].note, 'Giả lập gian lận');
+
+  const blockedList = await api('GET', '/api/admin/customers?status=blocked', { token: adminToken });
+  assert.equal(blockedList.status, 200);
+  assert.ok((blockedList.body.data as Array<{ id: string }>).some((c) => c.id === customer2Id));
 
   // Unblock restores login and API access.
   const unblock = await api('PATCH', `/api/admin/customers/${customer2Id}/status`, {
@@ -698,7 +814,10 @@ test('customer profile includes order history; blocking removes API access, unbl
   assert.equal((await api('GET', '/api/orders', { token: newToken })).status, 200);
 });
 
-test('staff accounts are not manageable through the customer surface', async () => {
+test('staff accounts and invalid IDs are rejected on customer surface', async () => {
+  const invalid = await api('GET', '/api/admin/customers/not-an-object-id', { token: adminToken });
+  assert.equal(invalid.status, 400);
+
   const res = await api('PATCH', `/api/admin/customers/${staffUserId}/status`, {
     token: adminToken,
     body: { status: 'blocked' },
@@ -763,11 +882,42 @@ test('admin cannot deactivate their own account; other admins can be deactivated
   assert.equal(selfRole.status, 409);
   assert.equal(errorCode(selfRole.body), 'CANNOT_CHANGE_OWN_ROLE');
 
+  const selfRoleSame = await api('PATCH', `/api/admin/staff/${adminUserId}/role`, {
+    token: adminToken,
+    body: { role: 'admin' },
+  });
+  assert.equal(selfRoleSame.status, 409);
+  assert.equal(errorCode(selfRoleSame.body), 'CANNOT_CHANGE_OWN_ROLE');
+
+  const selfAudits = await auditEntries({ entityType: 'user', entityId: adminUserId });
+  assert.equal(
+    selfAudits.some(
+      (item) => item.action === 'staff.status_change' || item.action === 'staff.role_change',
+    ),
+    false,
+    'self-lockout errors must not record audit logs',
+  );
+
+  // Deactivating revokes RefreshSession and blocks API access immediately.
+  await login('admin2@test.dev');
+  const { RefreshSessionModel } = await import('../../models/RefreshSession.js');
+  const admin2RefreshBefore = await RefreshSessionModel.countDocuments({
+    userId: admin2UserId,
+    revokedAt: null,
+  });
+  assert.ok(admin2RefreshBefore >= 1, 'admin2 should have an active refresh session before deactivation');
+
   const other = await api('PATCH', `/api/admin/staff/${admin2UserId}/status`, {
     token: adminToken,
     body: { status: 'inactive' },
   });
   assert.equal(other.status, 200);
+
+  const admin2RefreshAfter = await RefreshSessionModel.countDocuments({
+    userId: admin2UserId,
+    revokedAt: null,
+  });
+  assert.equal(admin2RefreshAfter, 0, 'deactivation must revoke all active RefreshSessions');
 
   // A deactivated staff account loses API access immediately.
   const admin2Token = await loginExpectFailure('admin2@test.dev');
@@ -802,6 +952,19 @@ test('staff role change is applied and audited', async () => {
   assert.ok(roleChange);
   assert.deepEqual(roleChange!.previousValue, { roles: ['employee'], status: 'active' });
   assert.deepEqual(roleChange!.nextValue, { roles: ['admin'], status: 'active' });
+});
+
+test('GET /api/admin/staff returns only staff accounts without passwordHash', async () => {
+  const res = await api('GET', '/api/admin/staff', { token: adminToken });
+  assert.equal(res.status, 200);
+  const items = res.body.data as Array<Record<string, unknown>>;
+  assert.ok(items.length >= 3);
+  for (const item of items) {
+    assert.equal('passwordHash' in item, false, 'passwordHash must never be exposed');
+    const roles = item.roles as string[];
+    assert.ok(roles.includes('admin') || roles.includes('employee'));
+    assert.equal(roles.includes('customer'), false);
+  }
 });
 
 test('employee cannot reach staff management', async () => {
@@ -899,21 +1062,63 @@ test('admin manual payment updates set/clear paidAt and are audited', async () =
 
 // ---------- Audit log surface ----------
 
-test('admin can page through audit logs; other roles cannot', async () => {
-  const res = await api('GET', '/api/admin/audit-logs?limit=5', { token: adminToken });
+test('admin can page and filter audit logs; invalid actorId returns 400; other roles cannot', async () => {
+  const res = await api('GET', '/api/admin/audit-logs?limit=2&page=1', { token: adminToken });
   assert.equal(res.status, 200);
-  const items = res.body.data as Array<{ action: string; entityType: string }>;
-  assert.ok(items.length > 0);
-  assert.ok((res.body.meta as { total: number }).total >= items.length);
+  const page1 = res.body.data as Array<{ id: string; action: string; entityType: string; actor: { userId: string | null } }>;
+  const meta1 = res.body.meta as { page: number; limit: number; total: number; totalPages: number; hasNextPage: boolean; hasPrevPage: boolean };
+  assert.equal(page1.length, 2);
+  assert.equal(meta1.page, 1);
+  assert.equal(meta1.hasPrevPage, false);
+  assert.ok(meta1.total >= 3);
+  assert.equal(meta1.hasNextPage, true);
 
-  const filtered = await api('GET', '/api/admin/audit-logs?entityType=product', {
+  const res2 = await api('GET', '/api/admin/audit-logs?limit=2&page=2', { token: adminToken });
+  assert.equal(res2.status, 200);
+  const page2 = res2.body.data as Array<{ id: string }>;
+  const meta2 = res2.body.meta as { page: number; hasPrevPage: boolean };
+  assert.ok(page2.length >= 1);
+  assert.equal(meta2.page, 2);
+  assert.equal(meta2.hasPrevPage, true);
+  assert.ok(!page1.some((item) => page2.some((p2) => p2.id === item.id)), 'pages should not overlap');
+
+  const filteredEntity = await api('GET', '/api/admin/audit-logs?entityType=product', {
     token: adminToken,
   });
-  assert.ok(
-    (filtered.body.data as Array<{ entityType: string }>).every(
-      (entry) => entry.entityType === 'product',
-    ),
-  );
+  assert.equal(filteredEntity.status, 200);
+  const entityItems = filteredEntity.body.data as Array<{ entityType: string; action: string }>;
+  assert.ok(entityItems.length > 0);
+  assert.ok(entityItems.every((entry) => entry.entityType === 'product'));
 
+  const targetAction = entityItems[0].action;
+  const filteredAction = await api(
+    'GET',
+    `/api/admin/audit-logs?action=${encodeURIComponent(targetAction)}`,
+    { token: adminToken },
+  );
+  assert.equal(filteredAction.status, 200);
+  const actionItems = filteredAction.body.data as Array<{ action: string }>;
+  assert.ok(actionItems.length > 0);
+  assert.ok(actionItems.every((entry) => entry.action === targetAction));
+
+  const actorId = page1[0].actor.userId;
+  if (actorId) {
+    const filteredActor = await api(
+      'GET',
+      `/api/admin/audit-logs?actorId=${encodeURIComponent(actorId)}`,
+      { token: adminToken },
+    );
+    assert.equal(filteredActor.status, 200);
+    const actorItems = filteredActor.body.data as Array<{ actor: { userId: string | null } }>;
+    assert.ok(actorItems.length > 0);
+    assert.ok(actorItems.every((entry) => entry.actor.userId === actorId));
+  }
+
+  assert.equal(
+    (await api('GET', '/api/admin/audit-logs?actorId=invalid-id', { token: adminToken })).status,
+    400,
+  );
+  assert.equal((await api('GET', '/api/admin/audit-logs')).status, 401);
   assert.equal((await api('GET', '/api/admin/audit-logs', { token: staffToken })).status, 403);
+  assert.equal((await api('GET', '/api/admin/audit-logs', { token: customerToken })).status, 403);
 });

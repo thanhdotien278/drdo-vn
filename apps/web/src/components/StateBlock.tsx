@@ -1,3 +1,5 @@
+import { Button } from './ui';
+
 interface StateBlockProps {
   title: string;
   description?: string;
@@ -7,13 +9,16 @@ interface StateBlockProps {
 
 export function StateBlock({ title, description, actionLabel, onAction }: StateBlockProps) {
   return (
-    <div className="state-block" role="status">
-      <p className="state-block__title">{title}</p>
-      {description ? <p className="state-block__description">{description}</p> : null}
+    <div
+      className="flex flex-col items-center justify-center gap-3 rounded-[14px] border border-border bg-surface px-6 py-12 text-center"
+      role="status"
+    >
+      <p className="font-display text-lg font-semibold text-forest-deep m-0">{title}</p>
+      {description ? <p className="max-w-md text-sm text-text-muted m-0">{description}</p> : null}
       {actionLabel && onAction ? (
-        <button type="button" className="button button--outline" onClick={onAction}>
+        <Button variant="outline" onClick={onAction}>
           {actionLabel}
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -21,12 +26,19 @@ export function StateBlock({ title, description, actionLabel, onAction }: StateB
 
 export function LoadingGrid({ count = 8 }: { count?: number }) {
   return (
-    <div className="product-grid" aria-busy="true" aria-live="polite">
+    <div
+      className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4"
+      aria-busy="true"
+      aria-live="polite"
+    >
       {Array.from({ length: count }, (_, index) => (
-        <div key={index} className="product-card product-card--skeleton">
-          <div className="skeleton skeleton--image" />
-          <div className="skeleton skeleton--line" />
-          <div className="skeleton skeleton--line skeleton--short" />
+        <div
+          key={index}
+          className="flex flex-col gap-3 rounded-[14px] border border-border bg-surface p-3.5"
+        >
+          <div className="aspect-[4/5] w-full animate-pulse rounded-[8px] bg-sand" />
+          <div className="h-4 w-3/4 animate-pulse rounded bg-sand" />
+          <div className="h-4 w-1/2 animate-pulse rounded bg-sand" />
         </div>
       ))}
     </div>

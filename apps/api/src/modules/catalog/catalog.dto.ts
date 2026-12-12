@@ -30,6 +30,9 @@ export interface ProductListItemDto {
   price: number;
   salePrice: number | null;
   effectivePrice: number;
+  minPrice: number;
+  maxPrice: number;
+  hasMultiplePrices: boolean;
   discountPercent: number;
   images: { url: string; alt: string; isPrimary: boolean }[];
   category: CategoryDto | null;
@@ -39,6 +42,22 @@ export interface ProductListItemDto {
   ratingAverage: number;
   ratingCount: number;
   volume: string;
+  skinTypes: string[];
+}
+
+export interface ProductVariantDto {
+  id: string;
+  sku: string;
+  label: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  discountPercent: number;
+  availableStock: number;
+  inStock: boolean;
+  imageUrl: string;
+  isActive: boolean;
+  displayOrder: number;
 }
 
 export interface ProductDetailDto extends ProductListItemDto {
@@ -46,7 +65,7 @@ export interface ProductDetailDto extends ProductListItemDto {
   ingredients: string;
   benefits: string[];
   usageInstructions: string;
-  skinTypes: string[];
+  variants: ProductVariantDto[];
 }
 
 function isPopulated<T>(value: unknown): value is T {
@@ -82,10 +101,68 @@ function relation<TDoc, TDto>(
   return isPopulated<TDoc>(value) ? map(value) : null;
 }
 
+function computeEffectivePrice(price: number, salePrice: number | null | undefined): number {
+  const normalizedSale = typeof salePrice === 'number' ? salePrice : null;
+  return normalizedSale !== null && normalizedSale > 0 && normalizedSale < price ? normalizedSale : price;
+}
+
+function computeDiscountPercent(price: number, effectivePrice: number): number {
+  return price > 0 && effectivePrice < price ? Math.round(((price - effectivePrice) / price) * 100) : 0;
+}
+
+function toProductVariantDto(variant: ProductDocument['variants'][number]): ProductVariantDto {
+  const price = variant.price ?? 0;
+  const salePrice = typeof variant.salePrice === 'number' ? variant.salePrice : null;
+  const effectivePrice = computeEffectivePrice(price, salePrice);
+  const availableStock = Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0));
+  return {
+    id: String((variant as { _id?: Types.ObjectId })._id ?? ''),
+    sku: variant.sku,
+    label: variant.label,
+    price,
+    salePrice,
+    effectivePrice,
+    discountPercent: computeDiscountPercent(price, effectivePrice),
+    availableStock,
+    inStock: availableStock > 0,
+    imageUrl: variant.imageUrl ?? '',
+    isActive: variant.isActive !== false,
+    displayOrder: variant.displayOrder ?? 0,
+  };
+}
+
 export function toProductListItemDto(product: ProductDocument): ProductListItemDto {
-  const salePrice = typeof product.salePrice === 'number' ? product.salePrice : null;
-  const effectivePrice = salePrice !== null && salePrice > 0 && salePrice < product.price ? salePrice : product.price;
-  const availableStock = Math.max(0, product.stockOnHand - product.stockReserved);
+  const activeVariants = (product.variants ?? [])
+    .filter((variant) => variant.isActive !== false)
+    .map(toProductVariantDto);
+
+  let price: number;
+  let salePrice: number | null;
+  let effectivePrice: number;
+  let minPrice: number;
+  let maxPrice: number;
+  let hasMultiplePrices = false;
+  let availableStock: number;
+
+  if (activeVariants.length > 0) {
+    const computed = [...activeVariants].sort((a, b) => a.effectivePrice - b.effectivePrice);
+
+    const representative = computed[0];
+    price = representative.price;
+    salePrice = representative.salePrice;
+    effectivePrice = representative.effectivePrice;
+    minPrice = computed[0].effectivePrice;
+    maxPrice = computed[computed.length - 1].effectivePrice;
+    hasMultiplePrices = minPrice < maxPrice;
+    availableStock = computed.reduce((sum, variant) => sum + variant.availableStock, 0);
+  } else {
+    salePrice = typeof product.salePrice === 'number' ? product.salePrice : null;
+    price = product.price;
+    effectivePrice = computeEffectivePrice(price, salePrice);
+    minPrice = effectivePrice;
+    maxPrice = effectivePrice;
+    availableStock = Math.max(0, product.stockOnHand - product.stockReserved);
+  }
 
   return {
     id: String(product._id),
@@ -93,11 +170,13 @@ export function toProductListItemDto(product: ProductDocument): ProductListItemD
     slug: product.slug,
     sku: product.sku,
     shortDescription: product.shortDescription ?? '',
-    price: product.price,
+    price,
     salePrice,
     effectivePrice,
-    discountPercent:
-      effectivePrice < product.price ? Math.round(((product.price - effectivePrice) / product.price) * 100) : 0,
+    minPrice,
+    maxPrice,
+    hasMultiplePrices,
+    discountPercent: computeDiscountPercent(price, effectivePrice),
     images: product.images.map((image) => ({
       url: image.url,
       alt: image.alt ?? '',
@@ -110,16 +189,22 @@ export function toProductListItemDto(product: ProductDocument): ProductListItemD
     ratingAverage: product.ratingAverage ?? 0,
     ratingCount: product.ratingCount ?? 0,
     volume: product.volume ?? '',
+    skinTypes: product.skinTypes ?? [],
   };
 }
 
 export function toProductDetailDto(product: ProductDocument): ProductDetailDto {
+  const variants = (product.variants ?? [])
+    .filter((variant) => variant.isActive !== false)
+    .map(toProductVariantDto)
+    .sort((a, b) => a.displayOrder - b.displayOrder);
+
   return {
     ...toProductListItemDto(product),
     description: product.description ?? '',
     ingredients: product.ingredients ?? '',
     benefits: product.benefits ?? [],
     usageInstructions: product.usageInstructions ?? '',
-    skinTypes: product.skinTypes ?? [],
+    variants,
   };
 }

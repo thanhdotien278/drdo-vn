@@ -13,6 +13,22 @@ export interface AdminBrand extends Brand {
   isDeleted: boolean;
 }
 
+export interface AdminProductVariant {
+  id: string;
+  sku: string;
+  label: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  stockOnHand: number;
+  stockReserved: number;
+  availableStock: number;
+  lowStockThreshold: number;
+  imageUrl: string;
+  isActive: boolean;
+  displayOrder: number;
+}
+
 export interface AdminProduct {
   id: string;
   name: string;
@@ -29,6 +45,7 @@ export interface AdminProduct {
   salePrice: number | null;
   effectivePrice: number;
   images: ProductImage[];
+  variants: AdminProductVariant[];
   category: Category | null;
   brand: Brand | null;
   stockOnHand: number;
@@ -49,6 +66,7 @@ export interface AdminCustomer {
   fullName: string;
   phone: string;
   status: 'active' | 'blocked' | 'inactive';
+  orderCount?: number;
   createdAt: string;
   lastLoginAt: string | null;
 }

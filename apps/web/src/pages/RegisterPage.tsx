@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
+import { Button, Input } from '../components/ui';
 
 export function RegisterPage() {
   const { register } = useAuth();
@@ -45,86 +46,87 @@ export function RegisterPage() {
   }
 
   return (
-    <div className="auth-page">
-      <div className="auth-card">
-        <p className="eyebrow">Tạo tài khoản</p>
-        <h1>Đăng ký</h1>
-        <p className="auth-card__lead">
+    <div className="mx-auto flex min-h-[calc(100vh-180px)] w-full max-w-md items-center px-4 py-12">
+      <div className="w-full rounded-[20px] border border-border bg-surface p-6 sm:p-8 shadow-sm">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted m-0 mb-2">
+          Tạo tài khoản
+        </p>
+        <h1 className="font-display text-3xl font-semibold text-forest-deep m-0 mb-2">
+          Đăng ký
+        </h1>
+        <p className="text-sm text-text-muted m-0 mb-6">
           Tạo tài khoản để lưu địa chỉ giao hàng và theo dõi đơn hàng.
         </p>
 
-        <form className="auth-form" onSubmit={handleSubmit}>
-          <div className="form-field">
-            <label htmlFor="register-name">Họ và tên</label>
-            <input
-              id="register-name"
-              type="text"
-              autoComplete="name"
-              required
-              minLength={2}
-              value={fullName}
-              onChange={(event) => setFullName(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="register-email">Email</label>
-            <input
-              id="register-email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="register-phone">Số điện thoại (không bắt buộc)</label>
-            <input
-              id="register-phone"
-              type="tel"
-              autoComplete="tel"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="register-password">Mật khẩu</label>
-            <input
-              id="register-password"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="register-confirm">Nhập lại mật khẩu</label>
-            <input
-              id="register-confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-            />
-          </div>
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit} noValidate={false}>
+          <Input
+            id="register-name"
+            label="Họ và tên"
+            type="text"
+            autoComplete="name"
+            required
+            minLength={2}
+            value={fullName}
+            onChange={(event) => setFullName(event.target.value)}
+          />
+
+          <Input
+            id="register-email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+
+          <Input
+            id="register-phone"
+            label="Số điện thoại (không bắt buộc)"
+            type="tel"
+            autoComplete="tel"
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+          />
+
+          <Input
+            id="register-password"
+            label="Mật khẩu"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+
+          <Input
+            id="register-confirm"
+            label="Nhập lại mật khẩu"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={8}
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+          />
 
           {error ? (
-            <p className="error-text" role="alert">
+            <p className="text-sm font-medium text-danger m-0" role="alert">
               {error}
             </p>
           ) : null}
 
-          <button className="button button--primary button--lg button--full" type="submit" disabled={submitting}>
+          <Button type="submit" size="lg" fullWidth disabled={submitting}>
             {submitting ? 'Đang tạo tài khoản…' : 'Tạo tài khoản'}
-          </button>
+          </Button>
         </form>
 
-        <p className="auth-card__footer">
-          Đã có tài khoản? <Link to="/login">Đăng nhập</Link>
+        <p className="mt-6 text-center text-sm text-text-muted m-0">
+          Đã có tài khoản?{' '}
+          <Link className="font-medium text-forest hover:underline" to="/login">
+            Đăng nhập
+          </Link>
         </p>
       </div>
     </div>

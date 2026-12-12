@@ -9,12 +9,41 @@ import { changePassword } from '../api/auth';
 import { ApiRequestError, setAuthToken } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { AddressForm } from '../components/AddressForm';
+import { Button, Input } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
 import type { Address } from '../types/commerce';
 import { isValidVnPhone } from '../utils/validation';
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiRequestError ? err.message : fallback;
+}
+
+const CARD_CLASS =
+  'rounded-[20px] border border-border bg-surface p-6 sm:p-8 shadow-sm';
+const SECTION_TITLE_CLASS =
+  'font-display text-xl font-semibold text-forest-deep m-0 mb-5';
+
+function FormNotice({
+  notice,
+}: {
+  notice: { kind: 'success' | 'error'; text: string } | null;
+}) {
+  if (!notice) return null;
+  if (notice.kind === 'success') {
+    return (
+      <p
+        role="status"
+        className="rounded-[10px] border border-forest/30 bg-sage-50 px-3.5 py-2.5 text-sm font-medium text-forest-dark m-0"
+      >
+        {notice.text}
+      </p>
+    );
+  }
+  return (
+    <p role="alert" className="text-sm font-medium text-danger m-0">
+      {notice.text}
+    </p>
+  );
 }
 
 function PersonalInfoSection() {
@@ -58,55 +87,49 @@ function PersonalInfoSection() {
   }
 
   return (
-    <section className="checkout-panel" aria-labelledby="profile-info-heading">
-      <h2 id="profile-info-heading">Thông tin cá nhân</h2>
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <div className="form-field">
-          <label htmlFor="profile-name">Họ tên</label>
-          <input
-            id="profile-name"
-            type="text"
-            autoComplete="name"
-            required
-            minLength={2}
-            value={fullName}
-            onChange={(event) => setFullName(event.target.value)}
-          />
-        </div>
-        <div className="form-field">
-          <label htmlFor="profile-email">Email</label>
-          <input
-            id="profile-email"
-            type="email"
-            autoComplete="email"
-            readOnly
-            aria-readonly="true"
-            value={user?.email ?? ''}
-          />
-          <p className="muted">Email dùng để đăng nhập và không thể thay đổi.</p>
-        </div>
-        <div className="form-field">
-          <label htmlFor="profile-phone">Số điện thoại</label>
-          <input
-            id="profile-phone"
-            type="tel"
-            autoComplete="tel"
-            value={phone}
-            onChange={(event) => setPhone(event.target.value)}
-          />
-        </div>
+    <section className={CARD_CLASS} aria-labelledby="profile-info-heading">
+      <h2 id="profile-info-heading" className={SECTION_TITLE_CLASS}>
+        Thông tin cá nhân
+      </h2>
+      <form className="flex max-w-lg flex-col gap-4" onSubmit={handleSubmit}>
+        <Input
+          id="profile-name"
+          label="Họ tên"
+          type="text"
+          autoComplete="name"
+          required
+          minLength={2}
+          maxLength={120}
+          value={fullName}
+          onChange={(event) => setFullName(event.target.value)}
+        />
+        <Input
+          id="profile-email"
+          label="Email"
+          type="email"
+          autoComplete="email"
+          readOnly
+          aria-readonly="true"
+          className="bg-sand/40 text-text-muted"
+          hint="Email dùng để đăng nhập và không thể thay đổi."
+          value={user?.email ?? ''}
+        />
+        <Input
+          id="profile-phone"
+          label="Số điện thoại"
+          type="tel"
+          autoComplete="tel"
+          maxLength={20}
+          value={phone}
+          onChange={(event) => setPhone(event.target.value)}
+        />
 
-        <p
-          role="status"
-          className={notice ? (notice.kind === 'success' ? 'success-text' : 'error-text') : 'visually-hidden'}
-        >
-          {notice?.text ?? ''}
-        </p>
+        <FormNotice notice={notice} />
 
-        <div className="form-actions">
-          <button type="submit" className="button button--primary" disabled={saving}>
+        <div className="pt-1">
+          <Button type="submit" disabled={saving}>
             {saving ? 'Đang lưu…' : 'Lưu thay đổi'}
-          </button>
+          </Button>
         </div>
       </form>
     </section>
@@ -140,17 +163,17 @@ function DefaultAddressSection() {
 
   let body;
   if (addresses.status === 'loading') {
-    body = <p className="muted">Đang tải địa chỉ…</p>;
+    body = <p className="text-sm text-text-muted m-0">Đang tải địa chỉ…</p>;
   } else if (addresses.status === 'error') {
     body = (
-      <>
-        <p className="error-text" role="alert">
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-sm font-medium text-danger m-0" role="alert">
           Không tải được địa chỉ. {addresses.error?.message}
         </p>
-        <button type="button" className="link-button" onClick={addresses.reload}>
+        <Button variant="outline" size="sm" onClick={addresses.reload}>
           Thử lại
-        </button>
-      </>
+        </Button>
+      </div>
     );
   } else if (creating) {
     body = (
@@ -171,54 +194,50 @@ function DefaultAddressSection() {
     );
   } else if (defaultAddress) {
     body = (
-      <>
-        <div className="address-card__body">
-          <p>
-            <strong>{defaultAddress.fullName}</strong>
-          </p>
-          <p className="muted">{defaultAddress.phone}</p>
-          <p className="muted">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1 text-sm">
+          <p className="font-semibold text-forest-deep m-0">{defaultAddress.fullName}</p>
+          <p className="text-text-muted m-0">{defaultAddress.phone}</p>
+          <p className="text-text-muted m-0">
             {defaultAddress.line1}
             {defaultAddress.line2 ? `, ${defaultAddress.line2}` : ''}, {defaultAddress.ward},{' '}
             {defaultAddress.district}, {defaultAddress.province}
           </p>
         </div>
-        <div className="address-card__actions">
-          <button type="button" className="link-button" onClick={() => setEditing(true)}>
-            Chỉnh sửa
-          </button>
-        </div>
-      </>
+        <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+          Chỉnh sửa
+        </Button>
+      </div>
     );
   } else {
     body = (
-      <>
-        <p className="muted">Chưa có địa chỉ giao hàng mặc định.</p>
-        <div className="address-card__actions">
-          <button type="button" className="link-button" onClick={() => setCreating(true)}>
-            Thêm địa chỉ
-          </button>
-        </div>
-      </>
+      <div className="flex flex-col items-start gap-3">
+        <p className="text-sm text-text-muted m-0">Chưa có địa chỉ giao hàng mặc định.</p>
+        <Button variant="outline" size="sm" onClick={() => setCreating(true)}>
+          Thêm địa chỉ
+        </Button>
+      </div>
     );
   }
 
   return (
-    <section className="checkout-panel" aria-labelledby="profile-address-heading">
-      <h2 id="profile-address-heading">Địa chỉ giao hàng mặc định</h2>
+    <section className={CARD_CLASS} aria-labelledby="profile-address-heading">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="profile-address-heading" className="font-display text-xl font-semibold text-forest-deep m-0">
+          Địa chỉ giao hàng mặc định
+        </h2>
+        {!creating && !editing && list.length > 0 ? (
+          <Link className="text-sm font-medium text-forest hover:underline" to="/addresses">
+            Quản lý sổ địa chỉ
+          </Link>
+        ) : null}
+      </div>
       {error ? (
-        <p className="error-text" role="alert">
+        <p className="mb-3 text-sm font-medium text-danger m-0" role="alert">
           {error}
         </p>
       ) : null}
       {body}
-      {!creating && !editing && list.length > 0 ? (
-        <p className="profile-address__manage">
-          <Link className="link-button" to="/addresses">
-            Quản lý sổ địa chỉ
-          </Link>
-        </p>
-      ) : null}
     </section>
   );
 }
@@ -236,6 +255,10 @@ function SecuritySection() {
 
     if (newPassword.length < 8) {
       setNotice({ kind: 'error', text: 'Mật khẩu phải có ít nhất 8 ký tự' });
+      return;
+    }
+    if (newPassword.length > 128) {
+      setNotice({ kind: 'error', text: 'Mật khẩu tối đa 128 ký tự' });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -267,56 +290,50 @@ function SecuritySection() {
   }
 
   return (
-    <section className="checkout-panel" aria-labelledby="profile-security-heading">
-      <h2 id="profile-security-heading">Bảo mật</h2>
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <div className="form-field">
-          <label htmlFor="profile-current-password">Mật khẩu hiện tại</label>
-          <input
-            id="profile-current-password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-          />
-        </div>
-        <div className="form-field">
-          <label htmlFor="profile-new-password">Mật khẩu mới</label>
-          <input
-            id="profile-new-password"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-          />
-        </div>
-        <div className="form-field">
-          <label htmlFor="profile-confirm-password">Nhập lại mật khẩu mới</label>
-          <input
-            id="profile-confirm-password"
-            type="password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-          />
-        </div>
+    <section className={CARD_CLASS} aria-labelledby="profile-security-heading">
+      <h2 id="profile-security-heading" className={SECTION_TITLE_CLASS}>
+        Bảo mật
+      </h2>
+      <form className="flex max-w-lg flex-col gap-4" onSubmit={handleSubmit}>
+        <Input
+          id="profile-current-password"
+          label="Mật khẩu hiện tại"
+          type="password"
+          autoComplete="current-password"
+          required
+          maxLength={128}
+          value={currentPassword}
+          onChange={(event) => setCurrentPassword(event.target.value)}
+        />
+        <Input
+          id="profile-new-password"
+          label="Mật khẩu mới"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={128}
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+        />
+        <Input
+          id="profile-confirm-password"
+          label="Nhập lại mật khẩu mới"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          maxLength={128}
+          value={confirmPassword}
+          onChange={(event) => setConfirmPassword(event.target.value)}
+        />
 
-        <p
-          role="status"
-          className={notice ? (notice.kind === 'success' ? 'success-text' : 'error-text') : 'visually-hidden'}
-        >
-          {notice?.text ?? ''}
-        </p>
+        <FormNotice notice={notice} />
 
-        <div className="form-actions">
-          <button type="submit" className="button button--primary" disabled={saving}>
+        <div className="pt-1">
+          <Button type="submit" disabled={saving}>
             {saving ? 'Đang đổi…' : 'Đổi mật khẩu'}
-          </button>
+          </Button>
         </div>
       </form>
     </section>
@@ -331,13 +348,18 @@ export function AccountPage() {
   }
 
   return (
-    <>
-      <h1>Hồ sơ của tôi</h1>
-      <div className="profile-sections">
+    <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:py-12">
+      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-text-muted m-0 mb-2">
+        Tài khoản
+      </p>
+      <h1 className="font-display text-3xl sm:text-4xl font-semibold text-forest-deep m-0 mb-6 sm:mb-8">
+        Hồ sơ của tôi
+      </h1>
+      <div className="grid gap-6">
         <PersonalInfoSection />
         <DefaultAddressSection />
         <SecuritySection />
       </div>
-    </>
+    </div>
   );
 }

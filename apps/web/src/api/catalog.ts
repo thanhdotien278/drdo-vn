@@ -16,6 +16,7 @@ export type ProductListParams = {
   q?: string;
   category?: string;
   brand?: string;
+  skinTypes?: string;
   minPrice?: number;
   maxPrice?: number;
   availability?: Availability;

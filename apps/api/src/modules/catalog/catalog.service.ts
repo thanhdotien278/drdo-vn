@@ -17,7 +17,25 @@ import {
 } from './catalog.dto.js';
 import type { ProductListQuery, ProductSort } from './product.query.js';
 
-const VISIBLE: FilterQuery<Product> = { isActive: true, isDeleted: false };
+export const VISIBLE: FilterQuery<Product> = {
+  isActive: true,
+  isDeleted: false,
+  variants: { $elemMatch: { isActive: true } },
+};
+
+const SKIN_TYPE_ALIASES: Record<string, string[]> = {
+  oily: ['oily', 'Da dầu'],
+  dry: ['dry', 'Da khô', 'Da rất khô'],
+  combination: ['combination', 'Da hỗn hợp'],
+  sensitive: ['sensitive', 'Da nhạy cảm', 'Da kích ứng'],
+  normal: ['normal', 'Da thường'],
+  acne: ['acne', 'Da mụn'],
+  all: ['all', 'Mọi loại da'],
+};
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 const SORT_SPECS: Record<ProductSort, Record<string, 1 | -1>> = {
   newest: { createdAt: -1 },
@@ -52,17 +70,22 @@ async function resolveBrandIds(slugs: string[]): Promise<string[]> {
 
 async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<Product>> {
   const filter: FilterQuery<Product> = { ...VISIBLE };
+  const andConditions: FilterQuery<Product>[] = [];
 
   if (query.q) {
-    const escaped = query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const keyword = new RegExp(escaped, 'i');
-    const slugKeyword = new RegExp(slugify(query.q), 'i');
-    filter.$or = [
+    const keyword = new RegExp(escapeRegex(query.q), 'i');
+    const orConditions: FilterQuery<Product>[] = [
       { name: keyword },
       { shortDescription: keyword },
-      { slug: slugKeyword },
       { sku: keyword },
+      { 'variants.sku': keyword },
+      { ingredients: keyword },
     ];
+    const slugPart = slugify(query.q);
+    if (slugPart) {
+      orConditions.push({ slug: new RegExp(slugPart, 'i') });
+    }
+    filter.$or = orConditions;
   }
 
   if (query.category?.length) {
@@ -73,17 +96,35 @@ async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<
     filter.brand = { $in: await resolveBrandIds(query.brand) };
   }
 
+  if (query.skinTypes?.length) {
+    const expanded = new Set<string>();
+    for (const term of query.skinTypes) {
+      for (const alias of SKIN_TYPE_ALIASES[term] ?? [term]) {
+        expanded.add(alias);
+      }
+    }
+    const skinTypeRegexes = Array.from(expanded).map((val) => new RegExp(`^${escapeRegex(val)}$`, 'i'));
+    filter.skinTypes = { $in: skinTypeRegexes };
+  }
+
   if (query.minPrice !== undefined || query.maxPrice !== undefined) {
     const price: Record<string, number> = {};
     if (query.minPrice !== undefined) price.$gte = query.minPrice;
     if (query.maxPrice !== undefined) price.$lte = query.maxPrice;
-    filter.effectivePrice = price;
+    andConditions.push({ variants: { $elemMatch: { isActive: true, effectivePrice: price } } });
   }
 
-  if (query.availability === 'in_stock') {
-    filter.availableStock = { $gt: 0 };
-  } else if (query.availability === 'out_of_stock') {
-    filter.availableStock = { $lte: 0 };
+  const effectiveAvailability =
+    query.inStock === 'true' ? 'in_stock' : query.inStock === 'false' ? 'out_of_stock' : query.availability;
+
+  if (effectiveAvailability === 'in_stock') {
+    andConditions.push({ variants: { $elemMatch: { isActive: true, availableStock: { $gt: 0 } } } });
+  } else if (effectiveAvailability === 'out_of_stock') {
+    andConditions.push({ variants: { $not: { $elemMatch: { isActive: true, availableStock: { $gt: 0 } } } } });
+  }
+
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
   }
 
   return filter;

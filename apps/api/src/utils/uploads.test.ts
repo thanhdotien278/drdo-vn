@@ -41,4 +41,17 @@ test('storageService converts uploaded images to WebP and rejects corrupted payl
       'code' in err &&
       (err as { code: string }).code === 'INVALID_IMAGE_FILE',
   );
+
+  await assert.rejects(
+    () =>
+      storageService.saveImage('products', {
+        buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+        originalname: 'spoofed.png',
+      }),
+    (err: unknown) =>
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      (err as { code: string }).code === 'INVALID_IMAGE_FILE',
+  );
 });

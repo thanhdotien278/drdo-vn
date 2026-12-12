@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchProductBySlug, fetchRelatedProducts } from '../api/catalog';
 import { addCartItem } from '../api/cart';
@@ -10,7 +10,8 @@ import { ProductReviews } from '../components/ProductReviews';
 import { StateBlock } from '../components/StateBlock';
 import { WishlistButton } from '../components/WishlistButton';
 import { useAsync } from '../hooks/useAsync';
-import type { ProductDetail, ProductListItem } from '../types/catalog';
+import { useDocumentMeta } from '../hooks/useDocumentMeta';
+import type { ProductDetail, ProductListItem, ProductVariant } from '../types/catalog';
 import { formatRating, formatVnd } from '../utils/format';
 
 function DetailBlock({ title, children }: { title: string; children: React.ReactNode }) {
@@ -26,12 +27,40 @@ export function ProductDetailPage() {
   const { slug = '' } = useParams();
   const { setCart } = useCart();
   const [activeImage, setActiveImage] = useState(0);
+  const [overrideImageUrl, setOverrideImageUrl] = useState<string | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
   const [adding, setAdding] = useState(false);
   const [cartMessage, setCartMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  useEffect(() => {
+    setActiveImage(0);
+    setOverrideImageUrl(null);
+    setSelectedVariantId(null);
+    setQty(1);
+    setCartMessage(null);
+  }, [slug]);
+
   const product = useAsync<ProductDetail>(async () => (await fetchProductBySlug(slug)).data, [slug]);
   const related = useAsync<ProductListItem[]>(async () => (await fetchRelatedProducts(slug)).data, [slug]);
+
+  const productData = product.data;
+  const primaryImage =
+    productData?.images?.find((img) => img.isPrimary)?.url ?? productData?.images?.[0]?.url;
+  useDocumentMeta({
+    title: productData
+      ? `${productData.name} — DRDO`
+      : product.status === 'error'
+        ? 'Không tìm thấy sản phẩm — DRDO'
+        : 'Chi tiết sản phẩm — DRDO',
+    description:
+      productData?.shortDescription?.trim() ||
+      productData?.description?.trim()?.slice(0, 200) ||
+      (productData ? `${productData.name} chính hãng tại DRDO.` : undefined),
+    image: primaryImage,
+    canonicalPath: productData ? `/products/${productData.slug}` : `/products/${slug}`,
+    type: productData ? 'product' : 'website',
+  });
 
   if (product.status === 'loading') {
     return (
@@ -64,7 +93,75 @@ export function ProductDetailPage() {
     return null;
   }
 
-  const image = data.images[activeImage] ?? data.images[0];
+  const variants = data.variants ?? [];
+  const defaultVariant = variants.find((variant) => variant.inStock) ?? variants[0] ?? null;
+  const selectedVariant: ProductVariant | null =
+    (selectedVariantId ? variants.find((variant) => variant.id === selectedVariantId) : null) ??
+    defaultVariant;
+
+  const displaySku = selectedVariant ? selectedVariant.sku : data.sku;
+  const displayPrice = selectedVariant ? selectedVariant.price : data.price;
+  const displayEffectivePrice = selectedVariant ? selectedVariant.effectivePrice : data.effectivePrice;
+  const displayDiscountPercent = selectedVariant
+    ? selectedVariant.discountPercent
+    : data.discountPercent;
+  const displayStock = selectedVariant ? selectedVariant.availableStock : data.availableStock;
+  const displayInStock = selectedVariant ? selectedVariant.inStock : data.inStock;
+
+  const galleryImage = data.images[activeImage] ?? data.images[0];
+  const mainImageSrc = overrideImageUrl || galleryImage?.url || '';
+  const mainImageAlt = galleryImage?.alt || data.name;
+
+  const handleSelectVariant = (variant: ProductVariant) => {
+    setSelectedVariantId(variant.id);
+    setCartMessage(null);
+    setQty((prev) => Math.max(1, Math.min(prev, Math.max(1, variant.availableStock))));
+    if (variant.imageUrl) {
+      const matchIndex = data.images.findIndex((item) => item.url === variant.imageUrl);
+      if (matchIndex >= 0) {
+        setActiveImage(matchIndex);
+        setOverrideImageUrl(null);
+      } else {
+        setOverrideImageUrl(variant.imageUrl);
+      }
+    } else {
+      setOverrideImageUrl(null);
+    }
+  };
+
+  const handleAddToCart = () => {
+    if (!displayInStock || adding) return;
+    setCartMessage(null);
+    setAdding(true);
+    const payload: ProductListItem = selectedVariant
+      ? {
+          ...data,
+          sku: selectedVariant.sku,
+          price: selectedVariant.price,
+          salePrice: selectedVariant.salePrice,
+          effectivePrice: selectedVariant.effectivePrice,
+          discountPercent: selectedVariant.discountPercent,
+          availableStock: selectedVariant.availableStock,
+          inStock: selectedVariant.inStock,
+          images: selectedVariant.imageUrl
+            ? [{ url: selectedVariant.imageUrl, alt: data.name, isPrimary: true }, ...data.images]
+            : data.images,
+        }
+      : data;
+
+    addCartItem(payload, qty)
+      .then(({ data: cart }) => {
+        setCart(cart);
+        setCartMessage({ kind: 'ok', text: 'Đã thêm vào giỏ hàng.' });
+      })
+      .catch((err: unknown) => {
+        setCartMessage({
+          kind: 'error',
+          text: err instanceof ApiRequestError ? err.message : 'Không thêm được vào giỏ hàng.',
+        });
+      })
+      .finally(() => setAdding(false));
+  };
 
   return (
     <PageContainer as="article" className="page product-detail">
@@ -83,7 +180,7 @@ export function ProductDetailPage() {
       <div className="product-detail__top">
         <div className="gallery">
           <div className="gallery__main">
-            {image ? <img src={image.url} alt={image.alt || data.name} /> : null}
+            {mainImageSrc ? <img src={mainImageSrc} alt={mainImageAlt} /> : null}
           </div>
           {data.images.length > 1 ? (
             <div className="gallery__thumbs">
@@ -91,8 +188,15 @@ export function ProductDetailPage() {
                 <button
                   key={item.url}
                   type="button"
-                  className={index === activeImage ? 'gallery__thumb gallery__thumb--active' : 'gallery__thumb'}
-                  onClick={() => setActiveImage(index)}
+                  className={
+                    !overrideImageUrl && index === activeImage
+                      ? 'gallery__thumb gallery__thumb--active'
+                      : 'gallery__thumb'
+                  }
+                  onClick={() => {
+                    setOverrideImageUrl(null);
+                    setActiveImage(index);
+                  }}
                   aria-label={`Xem ảnh ${index + 1} của ${data.name}`}
                 >
                   <img src={item.url} alt="" />
@@ -106,7 +210,7 @@ export function ProductDetailPage() {
           <p className="product-summary__brand">{data.brand?.name}</p>
           <h1>{data.name}</h1>
           <p className="product-summary__meta">
-            <span>SKU: {data.sku}</span>
+            <span>SKU: {displaySku}</span>
             {data.volume ? <span>Dung tích: {data.volume}</span> : null}
             {data.ratingCount > 0 ? (
               <span>
@@ -116,18 +220,49 @@ export function ProductDetailPage() {
           </p>
 
           <p className="product-summary__price">
-            <span className="price price--current price--lg">{formatVnd(data.effectivePrice)}</span>
-            {data.effectivePrice < data.price ? (
+            <span className="price price--current price--lg">{formatVnd(displayEffectivePrice)}</span>
+            {displayEffectivePrice < displayPrice ? (
               <>
-                <span className="price price--original">{formatVnd(data.price)}</span>
-                <span className="badge badge--sale">-{data.discountPercent}%</span>
+                <span className="price price--original">{formatVnd(displayPrice)}</span>
+                <span className="badge badge--sale">-{displayDiscountPercent}%</span>
               </>
             ) : null}
           </p>
 
-          <p className={data.inStock ? 'stock stock--in' : 'stock stock--out'}>
-            {data.inStock ? `Còn hàng (${data.availableStock} sản phẩm)` : 'Tạm hết hàng'}
+          <p className={displayInStock ? 'stock stock--in' : 'stock stock--out'}>
+            {displayInStock ? `Còn hàng (${displayStock} sản phẩm)` : 'Tạm hết hàng'}
           </p>
+
+          {variants.length >= 2 ? (
+            <div className="variant-selector" role="group" aria-label="Chọn phân loại">
+              <p className="variant-selector__label">
+                Phân loại: <strong>{selectedVariant?.label}</strong>
+              </p>
+              <div className="variant-selector__options">
+                {variants.map((variant) => {
+                  const isSelected = selectedVariant?.id === variant.id;
+                  return (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      className={[
+                        'variant-option',
+                        isSelected ? 'variant-option--active' : '',
+                        !variant.inStock ? 'variant-option--out' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      aria-pressed={isSelected}
+                      onClick={() => handleSelectVariant(variant)}
+                    >
+                      <span>{variant.label}</span>
+                      {!variant.inStock ? <span className="variant-option__tag">Hết hàng</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {data.shortDescription ? <p className="product-summary__lead">{data.shortDescription}</p> : null}
 
@@ -145,7 +280,7 @@ export function ProductDetailPage() {
             <div className="qty-stepper" aria-label="Số lượng">
               <button
                 type="button"
-                disabled={qty <= 1}
+                disabled={!displayInStock || qty <= 1}
                 onClick={() => setQty((value) => Math.max(1, value - 1))}
                 aria-label="Giảm số lượng"
               >
@@ -154,19 +289,20 @@ export function ProductDetailPage() {
               <input
                 type="number"
                 min={1}
-                max={Math.max(1, data.availableStock)}
+                max={Math.max(1, displayStock)}
+                disabled={!displayInStock}
                 value={qty}
                 onChange={(event) => {
                   const next = Math.floor(Number(event.target.value));
                   if (Number.isFinite(next) && next >= 1) {
-                    setQty(next);
+                    setQty(Math.min(next, Math.max(1, displayStock)));
                   }
                 }}
                 aria-label="Số lượng sản phẩm"
               />
               <button
                 type="button"
-                disabled={qty >= data.availableStock}
+                disabled={!displayInStock || qty >= displayStock}
                 onClick={() => setQty((value) => value + 1)}
                 aria-label="Tăng số lượng"
               >
@@ -176,28 +312,10 @@ export function ProductDetailPage() {
             <button
               type="button"
               className="button button--primary button--lg"
-              disabled={!data.inStock || adding}
-              onClick={() => {
-                setCartMessage(null);
-                setAdding(true);
-                addCartItem(data, qty)
-                  .then(({ data: cart }) => {
-                    setCart(cart);
-                    setCartMessage({ kind: 'ok', text: 'Đã thêm vào giỏ hàng.' });
-                  })
-                  .catch((err: unknown) => {
-                    setCartMessage({
-                      kind: 'error',
-                      text:
-                        err instanceof ApiRequestError
-                          ? err.message
-                          : 'Không thêm được vào giỏ hàng.',
-                    });
-                  })
-                  .finally(() => setAdding(false));
-              }}
+              disabled={!displayInStock || adding}
+              onClick={handleAddToCart}
             >
-              {!data.inStock ? 'Hết hàng' : adding ? 'Đang thêm…' : 'Thêm vào giỏ hàng'}
+              {!displayInStock ? 'Hết hàng' : adding ? 'Đang thêm…' : 'Thêm vào giỏ hàng'}
             </button>
             <WishlistButton productId={data.id} />
           </div>
@@ -245,6 +363,23 @@ export function ProductDetailPage() {
           <ProductGrid products={related.data} />
         </DetailBlock>
       ) : null}
+
+      <div className="sticky-cart-bar" aria-label="Thêm nhanh vào giỏ hàng">
+        <div className="sticky-cart-bar__info">
+          <span className="sticky-cart-bar__price">{formatVnd(displayEffectivePrice)}</span>
+          {selectedVariant && variants.length >= 2 ? (
+            <span className="sticky-cart-bar__variant">{selectedVariant.label}</span>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="button button--primary sticky-cart-bar__cta"
+          disabled={!displayInStock || adding}
+          onClick={handleAddToCart}
+        >
+          {!displayInStock ? 'Hết hàng' : adding ? 'Đang thêm…' : 'Thêm vào giỏ'}
+        </button>
+      </div>
     </PageContainer>
   );
 }

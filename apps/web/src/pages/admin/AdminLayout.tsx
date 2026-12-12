@@ -14,22 +14,40 @@ const NAV_ITEMS = [
   { to: '/admin/reviews', label: 'Đánh giá' },
   { to: '/admin/banners', label: 'Banner' },
   { to: '/admin/settings', label: 'Cài đặt' },
+  { to: '/admin/audit-logs', label: 'Nhật ký kiểm toán' },
   { to: '/admin/staff', label: 'Nhân sự' },
 ];
 
 /** Epic 5 — admin shell. Backend RBAC is the security boundary; this is navigation only. */
 export function AdminLayout() {
   return (
-    <div className="admin-shell">
-      <nav className="admin-nav" aria-label="Quản trị">
-        <AdminBrandLockup />
+    <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-6 px-4 py-6 lg:flex-row lg:items-start md:px-5 lg:px-6">
+      <nav
+        className="flex w-full shrink-0 flex-row gap-1.5 overflow-x-auto rounded-[14px] border border-border bg-surface p-3 lg:w-60 lg:flex-col lg:sticky lg:top-[88px]"
+        aria-label="Quản trị"
+      >
+        <div className="hidden lg:block mb-2 pb-2 border-b border-border">
+          <AdminBrandLockup />
+        </div>
         {NAV_ITEMS.map((item) => (
-          <NavLink key={item.to} to={item.to} end={item.end} className="admin-nav__link">
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              [
+                'whitespace-nowrap rounded-[8px] px-3 py-2 text-sm font-medium transition-colors',
+                isActive
+                  ? 'bg-forest text-ivory'
+                  : 'text-forest-deep hover:bg-sage-50 hover:text-forest-dark',
+              ].join(' ')
+            }
+          >
             {item.label}
           </NavLink>
         ))}
       </nav>
-      <div className="admin-content">
+      <div className="min-w-0 flex-1">
         <Outlet />
       </div>
     </div>

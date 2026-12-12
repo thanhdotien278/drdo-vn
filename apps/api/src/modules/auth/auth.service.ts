@@ -5,7 +5,7 @@ import { PasswordResetTokenModel } from '../../models/PasswordResetToken.js';
 import { RefreshSessionModel } from '../../models/RefreshSession.js';
 import { UserModel, type UserDocument } from '../../models/User.js';
 import { ApiError } from '../../utils/apiError.js';
-import { sendEmail } from '../../utils/mailer.js';
+import { assertEmailConfigured, sendEmail } from '../../utils/mailer.js';
 import { parseInput } from '../../utils/validate.js';
 import { toUserDto, type UserDto } from './auth.dto.js';
 import { signAccessToken } from './jwt.js';
@@ -139,15 +139,23 @@ export async function registerCustomer(
     throw ApiError.conflict('Email đã được đăng ký');
   }
 
-  const user = await UserModel.create({
-    email: data.email,
-    passwordHash: await hashPassword(data.password),
-    fullName: data.fullName,
-    phone: data.phone ?? '',
-    roles: ['customer'],
-    status: 'active',
-    lastLoginAt: new Date(),
-  });
+  let user: UserDocument;
+  try {
+    user = await UserModel.create({
+      email: data.email,
+      passwordHash: await hashPassword(data.password),
+      fullName: data.fullName,
+      phone: data.phone ?? '',
+      roles: ['customer'],
+      status: 'active',
+      lastLoginAt: new Date(),
+    });
+  } catch (error) {
+    if ((error as { code?: number } | null)?.code === 11000) {
+      throw ApiError.conflict('Email đã được đăng ký');
+    }
+    throw error;
+  }
 
   const userId = String(user._id);
   const refresh = await createRefreshSession(userId, meta);
@@ -309,6 +317,8 @@ export async function changePassword(
 
 export async function requestPasswordReset(input: unknown): Promise<void> {
   const data = parseInput(forgotPasswordSchema, input);
+  assertEmailConfigured();
+
   const user = await UserModel.findOne({ email: data.email, status: 'active' }).exec();
   if (!user) {
     return;
@@ -323,25 +333,30 @@ export async function requestPasswordReset(input: unknown): Promise<void> {
   const rawToken = randomBytes(32).toString('hex');
   const tokenHash = hashOpaqueToken(rawToken);
   const ttlMs = Math.max(5, env.passwordResetTtlMinutes) * 60 * 1000;
-  await PasswordResetTokenModel.create({
+  const createdToken = await PasswordResetTokenModel.create({
     userId: user._id,
     tokenHash,
     expiresAt: new Date(now.getTime() + ttlMs),
   });
 
   const resetUrl = `${env.appUrl.replace(/\/$/, '')}/reset-password?token=${rawToken}`;
-  await sendEmail({
-    to: user.email,
-    subject: 'DrDo.vn — Đặt lại mật khẩu của bạn',
-    text: [
-      `Xin chào ${user.fullName},`,
-      '',
-      `Nhấn vào liên kết sau để đặt lại mật khẩu (hiệu lực trong ${env.passwordResetTtlMinutes} phút):`,
-      resetUrl,
-      '',
-      'Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.',
-    ].join('\n'),
-  });
+  try {
+    await sendEmail({
+      to: user.email,
+      subject: 'DrDo.vn — Đặt lại mật khẩu của bạn',
+      text: [
+        `Xin chào ${user.fullName},`,
+        '',
+        `Nhấn vào liên kết sau để đặt lại mật khẩu (hiệu lực trong ${env.passwordResetTtlMinutes} phút):`,
+        resetUrl,
+        '',
+        'Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.',
+      ].join('\n'),
+    });
+  } catch (error) {
+    await PasswordResetTokenModel.deleteOne({ _id: createdToken._id }).catch(() => {});
+    throw error;
+  }
 }
 
 export async function resetPassword(input: unknown): Promise<void> {
@@ -374,5 +389,11 @@ export async function resetPassword(input: unknown): Promise<void> {
 
   user.passwordHash = await hashPassword(data.newPassword);
   await user.save();
-  await revokeAllUserSessions(String(user._id));
+  await Promise.all([
+    revokeAllUserSessions(String(user._id)),
+    PasswordResetTokenModel.updateMany(
+      { userId: user._id, usedAt: null },
+      { $set: { usedAt: now } },
+    ).exec(),
+  ]);
 }

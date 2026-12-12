@@ -68,14 +68,22 @@ export async function createAdminStaff(
     throw new ApiError(409, 'EMAIL_TAKEN', 'Email đã được đăng ký');
   }
 
-  const user = await UserModel.create({
-    email: data.email,
-    passwordHash: await hashPassword(data.password),
-    fullName: data.fullName,
-    phone: data.phone ?? '',
-    roles: [data.role],
-    status: 'active',
-  });
+  let user: UserDocument;
+  try {
+    user = await UserModel.create({
+      email: data.email,
+      passwordHash: await hashPassword(data.password),
+      fullName: data.fullName,
+      phone: data.phone ?? '',
+      roles: [data.role],
+      status: 'active',
+    });
+  } catch (error) {
+    if ((error as { code?: number } | null)?.code === 11000) {
+      throw new ApiError(409, 'EMAIL_TAKEN', 'Email đã được đăng ký');
+    }
+    throw error;
+  }
 
   await recordAudit({
     actor,
@@ -96,17 +104,17 @@ export async function setAdminStaffRole(
   const data = parseInput(staffRoleSchema, input);
   const user = await findStaff(id);
 
-  const previousRoles = [...user.roles] as UserRole[];
-  if (previousRoles.length === 1 && previousRoles[0] === data.role) {
-    return toAdminStaffDto(user);
-  }
-
   if (isSelf(actor, user)) {
     throw new ApiError(
       409,
       'CANNOT_CHANGE_OWN_ROLE',
       'Không thể thay đổi vai trò của chính mình',
     );
+  }
+
+  const previousRoles = [...user.roles] as UserRole[];
+  if (previousRoles.length === 1 && previousRoles[0] === data.role) {
+    return toAdminStaffDto(user);
   }
 
   user.roles = [data.role];

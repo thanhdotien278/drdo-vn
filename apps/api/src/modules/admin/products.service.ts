@@ -33,10 +33,23 @@ const moneyField = z.number().finite().min(0).max(1_000_000_000);
 const stockField = z.number().int().min(0).max(1_000_000);
 const stringList = z.array(z.string().trim().min(1).max(200)).max(30);
 
+const variantInputSchema = z.object({
+  id: objectIdSchema.optional(),
+  sku: z.string().trim().min(1, 'Vui lòng nhập SKU biến thể').max(64),
+  label: z.string().trim().min(1, 'Vui lòng nhập tên phân loại').max(80),
+  price: moneyField,
+  salePrice: moneyField.nullable().optional(),
+  stockOnHand: stockField.default(0),
+  lowStockThreshold: z.number().int().min(0).max(100_000).default(5),
+  imageUrl: z.string().trim().max(500).default(''),
+  isActive: z.boolean().default(true),
+  displayOrder: z.number().int().min(0).max(10_000).optional(),
+});
+
 const productCreateSchema = z.object({
   name: z.string().trim().min(1, 'Vui lòng nhập tên sản phẩm').max(200),
   slug: z.string().trim().min(1).max(200).optional(),
-  sku: z.string().trim().min(1, 'Vui lòng nhập SKU').max(64),
+  sku: z.string().trim().min(1, 'Vui lòng nhập SKU').max(64).optional(),
   shortDescription: z.string().trim().max(500).default(''),
   description: z.string().max(20_000).default(''),
   ingredients: z.string().max(20_000).default(''),
@@ -44,10 +57,15 @@ const productCreateSchema = z.object({
   usageInstructions: z.string().max(20_000).default(''),
   volume: z.string().trim().max(60).default(''),
   skinTypes: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
-  price: moneyField,
+  price: moneyField.optional(),
   salePrice: moneyField.nullable().optional(),
   stockOnHand: stockField.default(0),
   lowStockThreshold: z.number().int().min(0).max(100_000).default(5),
+  variants: z
+    .array(variantInputSchema)
+    .min(1, 'Sản phẩm phải có ít nhất 1 biến thể')
+    .max(50)
+    .optional(),
   category: objectIdSchema,
   brand: objectIdSchema,
   isActive: z.boolean().default(true),
@@ -92,8 +110,22 @@ async function assertUniqueSlug(slug: string, excludeId?: string): Promise<void>
   }
 }
 
-async function assertUniqueSku(sku: string, excludeId?: string): Promise<void> {
-  const taken = await ProductModel.exists({ sku, ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
+async function assertUniqueSku(skus: string | string[], excludeId?: string): Promise<void> {
+  const list = Array.isArray(skus) ? skus : [skus];
+  if (list.length === 0) return;
+
+  const seen = new Set<string>();
+  for (const sku of list) {
+    if (seen.has(sku)) {
+      throw new ApiError(409, 'SKU_TAKEN', `SKU ${sku} bị trùng lặp trong cùng sản phẩm`);
+    }
+    seen.add(sku);
+  }
+
+  const taken = await ProductModel.exists({
+    $or: [{ sku: { $in: list } }, { 'variants.sku': { $in: list } }],
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  });
   if (taken) {
     throw new ApiError(409, 'SKU_TAKEN', 'SKU đã được sử dụng');
   }
@@ -120,7 +152,12 @@ export async function listAdminProducts(
   }
   if (q) {
     const keyword = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    filter.$or = [{ name: keyword }, { sku: keyword }, { slug: keyword }];
+    filter.$or = [
+      { name: keyword },
+      { sku: keyword },
+      { slug: keyword },
+      { 'variants.sku': keyword },
+    ];
   }
 
   const [products, total] = await Promise.all([
@@ -147,11 +184,62 @@ export async function createAdminProduct(
 ): Promise<AdminProductDto> {
   const data = parseInput(productCreateSchema, input);
   const slug = slugify(data.slug ?? data.name);
-  const sku = data.sku.toUpperCase();
+
+  let normalizedVariants: Array<{
+    sku: string;
+    label: string;
+    price: number;
+    salePrice: number | null;
+    stockOnHand: number;
+    stockReserved: number;
+    lowStockThreshold: number;
+    imageUrl: string;
+    isActive: boolean;
+    displayOrder: number;
+  }>;
+
+  if (data.variants) {
+    normalizedVariants = data.variants.map((variant, index) => ({
+      sku: variant.sku.toUpperCase(),
+      label: variant.label,
+      price: variant.price,
+      salePrice: variant.salePrice ?? null,
+      stockOnHand: variant.stockOnHand,
+      stockReserved: 0,
+      lowStockThreshold: variant.lowStockThreshold,
+      imageUrl: variant.imageUrl,
+      isActive: variant.isActive,
+      displayOrder: variant.displayOrder ?? index,
+    }));
+  } else {
+    if (!data.sku || data.price === undefined) {
+      throw new ApiError(
+        400,
+        'VALIDATION_ERROR',
+        'Vui lòng cung cấp danh sách biến thể hoặc SKU và giá sản phẩm',
+      );
+    }
+    normalizedVariants = [
+      {
+        sku: data.sku.toUpperCase(),
+        label: data.volume || 'Mặc định',
+        price: data.price,
+        salePrice: data.salePrice ?? null,
+        stockOnHand: data.stockOnHand,
+        stockReserved: 0,
+        lowStockThreshold: data.lowStockThreshold,
+        imageUrl: '',
+        isActive: true,
+        displayOrder: 0,
+      },
+    ];
+  }
+
+  const variantSkus = normalizedVariants.map((variant) => variant.sku);
 
   await Promise.all([
     assertUniqueSlug(slug),
-    assertUniqueSku(sku),
+    assertUniqueSku(variantSkus),
     assertCategory(data.category),
     assertBrand(data.brand),
   ]);
@@ -159,8 +247,12 @@ export async function createAdminProduct(
   const product = await ProductModel.create({
     ...data,
     slug,
-    sku,
-    salePrice: data.salePrice ?? null,
+    sku: normalizedVariants[0].sku,
+    price: normalizedVariants[0].price,
+    salePrice: normalizedVariants[0].salePrice,
+    stockOnHand: normalizedVariants[0].stockOnHand,
+    lowStockThreshold: normalizedVariants[0].lowStockThreshold,
+    variants: normalizedVariants,
     images: [],
   });
 
@@ -169,7 +261,13 @@ export async function createAdminProduct(
     action: 'product.create',
     entityType: 'product',
     entityId: product._id,
-    nextValue: { name: product.name, slug: product.slug, sku: product.sku, price: product.price },
+    nextValue: {
+      name: product.name,
+      slug: product.slug,
+      sku: product.sku,
+      price: product.price,
+      variantsCount: product.variants.length,
+    },
   });
 
   return getAdminProduct(String(product._id));
@@ -226,13 +324,79 @@ export async function updateAdminProduct(
       product.slug = slug;
     }
   }
-  if (data.sku !== undefined) {
-    const sku = data.sku.toUpperCase();
-    if (sku !== product.sku) {
-      await assertUniqueSku(sku, String(product._id));
-      previousValue.sku = product.sku;
-      nextValue.sku = sku;
-      product.sku = sku;
+  if (data.variants !== undefined) {
+    const existingById = new Map(
+      (product.variants ?? []).map((variant) => [
+        String((variant as { _id?: unknown })._id ?? ''),
+        variant,
+      ]),
+    );
+    const existingBySku = new Map(
+      (product.variants ?? []).map((variant) => [variant.sku, variant]),
+    );
+
+    const nextVariants = data.variants.map((variant, index) => {
+      const normalizedSku = variant.sku.toUpperCase();
+      const matched =
+        (variant.id ? existingById.get(variant.id) : undefined) ??
+        existingBySku.get(normalizedSku);
+      return {
+        ...(variant.id ? { _id: new Types.ObjectId(variant.id) } : matched?._id ? { _id: matched._id } : {}),
+        sku: normalizedSku,
+        label: variant.label,
+        price: variant.price,
+        salePrice: variant.salePrice ?? null,
+        stockOnHand: variant.stockOnHand,
+        stockReserved: matched?.stockReserved ?? 0,
+        lowStockThreshold: variant.lowStockThreshold,
+        imageUrl: variant.imageUrl,
+        isActive: variant.isActive,
+        displayOrder: variant.displayOrder ?? index,
+      };
+    });
+
+    await assertUniqueSku(
+      nextVariants.map((variant) => variant.sku),
+      String(product._id),
+    );
+
+    previousValue.variants = (product.variants ?? []).map((variant) => ({
+      sku: variant.sku,
+      label: variant.label,
+      price: variant.price,
+      salePrice: variant.salePrice,
+      stockOnHand: variant.stockOnHand,
+      isActive: variant.isActive,
+    }));
+    nextValue.variants = nextVariants.map((variant) => ({
+      sku: variant.sku,
+      label: variant.label,
+      price: variant.price,
+      salePrice: variant.salePrice,
+      stockOnHand: variant.stockOnHand,
+      isActive: variant.isActive,
+    }));
+    product.set('variants', nextVariants);
+  } else {
+    if (data.sku !== undefined) {
+      const sku = data.sku.toUpperCase();
+      if (sku !== product.sku) {
+        await assertUniqueSku(sku, String(product._id));
+        previousValue.sku = product.sku;
+        nextValue.sku = sku;
+        product.sku = sku;
+        if (product.variants?.[0]) {
+          product.variants[0].sku = sku;
+        }
+      }
+    }
+    if (product.variants?.[0]) {
+      if (data.price !== undefined) product.variants[0].price = data.price;
+      if (data.salePrice !== undefined) product.variants[0].salePrice = data.salePrice ?? null;
+      if (data.stockOnHand !== undefined) product.variants[0].stockOnHand = data.stockOnHand;
+      if (data.lowStockThreshold !== undefined) {
+        product.variants[0].lowStockThreshold = data.lowStockThreshold;
+      }
     }
   }
   if (data.category !== undefined && String(product.category?._id ?? product.category) !== data.category) {
@@ -299,6 +463,13 @@ export async function deleteAdminProduct(
   }
 
   const suffix = Date.now();
+  const deletedVariants = (product.variants ?? []).map((variant) => ({
+    ...(typeof (variant as { toObject?: () => Record<string, unknown> }).toObject === 'function'
+      ? (variant as { toObject: () => Record<string, unknown> }).toObject()
+      : variant),
+    sku: `${variant.sku}--del-${suffix}`,
+  }));
+
   await ProductModel.updateOne(
     { _id: product._id },
     {
@@ -307,7 +478,8 @@ export async function deleteAdminProduct(
         isActive: false,
         // Release the unique namespace so a replacement product can reuse it.
         slug: `${product.slug}--del-${suffix}`,
-        sku: `${product.sku}-DEL-${suffix}`,
+        sku: `${product.sku}--del-${suffix}`,
+        variants: deletedVariants,
       },
     },
   ).exec();

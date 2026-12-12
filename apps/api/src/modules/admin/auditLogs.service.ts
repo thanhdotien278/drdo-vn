@@ -10,14 +10,21 @@ import {
 import { parseInput } from '../../utils/validate.js';
 import { toAdminAuditLogDto, type AdminAuditLogDto } from './admin.dto.js';
 
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
 const auditLogQuerySchema = paginationQuerySchema.extend({
-  actorId: z
-    .string()
-    .refine((value) => Types.ObjectId.isValid(value), { message: 'actorId không hợp lệ' })
-    .optional(),
-  entityType: z.string().trim().max(60).optional(),
-  entityId: z.string().trim().max(120).optional(),
-  action: z.string().trim().max(120).optional(),
+  actorId: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .refine((value) => Types.ObjectId.isValid(value), { message: 'actorId không hợp lệ' })
+      .optional(),
+  ),
+  entityType: z.preprocess(emptyToUndefined, z.string().trim().max(60).optional()),
+  entityId: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
+  action: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
 
 /** Spec'd admin surface — read-only audit trail; reads are never audited. */

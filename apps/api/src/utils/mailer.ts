@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { ApiError } from './apiError.js';
 
 export interface EmailMessage {
   to: string;
@@ -17,11 +18,19 @@ export function clearSentEmails(): void {
   sentEmails.length = 0;
 }
 
+export function assertEmailConfigured(): void {
+  if (env.nodeEnv === 'production' && !env.resendApiKey) {
+    throw new ApiError(
+      503,
+      'EMAIL_SERVICE_UNAVAILABLE',
+      'Dịch vụ email chưa được cấu hình. Vui lòng liên hệ quản trị viên.',
+    );
+  }
+}
+
 export async function sendEmail(message: EmailMessage): Promise<void> {
   if (!env.resendApiKey) {
-    if (env.nodeEnv === 'production') {
-      throw new Error('RESEND_API_KEY is not configured in production');
-    }
+    assertEmailConfigured();
     if (env.nodeEnv === 'test') {
       sentEmails.push(message);
     } else {
@@ -47,6 +56,11 @@ export async function sendEmail(message: EmailMessage): Promise<void> {
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    throw new Error(`Email delivery failed (${response.status}): ${body}`);
+    console.error(`[mailer] Resend delivery failed (${response.status}): ${body}`);
+    throw new ApiError(
+      503,
+      'EMAIL_SERVICE_UNAVAILABLE',
+      'Không thể gửi email lúc này. Vui lòng thử lại sau.',
+    );
   }
 }

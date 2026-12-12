@@ -18,6 +18,7 @@ import { promotionAdminRouter } from './modules/promotions/promotionAdmin.routes
 import { reviewRouter } from './modules/reviews/review.routes.js';
 import { createStaffReviewRouter } from './modules/reviews/reviewModeration.routes.js';
 import { adminSettingsRouter, publicSettingsRouter } from './modules/settings/settings.routes.js';
+import { seoRouter } from './modules/seo/seo.routes.js';
 import { wishlistRouter } from './modules/wishlist/wishlist.routes.js';
 import { UPLOADS_ROOT } from './utils/uploads.js';
 
@@ -75,6 +76,8 @@ export function createApp(): Express {
   app.use('/api/admin', promotionAdminRouter);
   app.use('/api/admin', adminSettingsRouter);
   app.use('/api/admin', adminRouter);
+
+  app.use(seoRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

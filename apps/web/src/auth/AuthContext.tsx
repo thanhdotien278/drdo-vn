@@ -16,7 +16,7 @@ import {
   type RegisterInput,
   type UpdateProfileInput,
 } from '../api/auth';
-import { clearAuthToken, setAuthToken } from '../api/client';
+import { clearAuthToken, onAuthSessionLost, setAuthToken } from '../api/client';
 import type { AuthUser } from '../types/auth';
 
 interface AuthContextValue {
@@ -35,6 +35,12 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready'>('loading');
+
+  useEffect(() => {
+    return onAuthSessionLost(() => {
+      setUser(null);
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

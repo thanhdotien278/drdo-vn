@@ -23,14 +23,27 @@ export function fetchAdminDashboard(): Promise<{ data: AdminDashboard }> {
   return apiGet<AdminDashboard>('/admin/dashboard');
 }
 
-export function fetchAdminAuditLogs(params: {
+export interface AdminAuditLogQuery {
   page?: number;
   limit?: number;
+  actorId?: string;
   entityType?: string;
   entityId?: string;
   action?: string;
-}): Promise<{ data: AdminAuditLog[]; meta?: unknown }> {
-  return apiGet<AdminAuditLog[]>('/admin/audit-logs', params);
+}
+
+export async function fetchAdminAuditLogs(
+  params: AdminAuditLogQuery = {},
+): Promise<{ items: AdminAuditLog[]; meta: PageMeta }> {
+  const result = await apiGet<AdminAuditLog[]>('/admin/audit-logs', {
+    page: params.page,
+    limit: params.limit ?? 20,
+    actorId: params.actorId?.trim() || undefined,
+    entityType: params.entityType?.trim() || undefined,
+    entityId: params.entityId?.trim() || undefined,
+    action: params.action?.trim() || undefined,
+  });
+  return { items: result.data, meta: result.meta as PageMeta };
 }
 
 // ---------- Products ----------
@@ -58,10 +71,23 @@ export function fetchAdminProduct(id: string): Promise<{ data: AdminProduct }> {
   return apiGet<AdminProduct>(`/admin/products/${encodeURIComponent(id)}`);
 }
 
+export interface AdminProductVariantInput {
+  id?: string;
+  sku: string;
+  label: string;
+  price: number;
+  salePrice?: number | null;
+  stockOnHand?: number;
+  lowStockThreshold?: number;
+  imageUrl?: string;
+  isActive?: boolean;
+  displayOrder?: number;
+}
+
 export interface AdminProductInput {
   name: string;
   slug?: string;
-  sku: string;
+  sku?: string;
   shortDescription?: string;
   description?: string;
   ingredients?: string;
@@ -69,10 +95,11 @@ export interface AdminProductInput {
   usageInstructions?: string;
   volume?: string;
   skinTypes?: string[];
-  price: number;
+  price?: number;
   salePrice?: number | null;
   stockOnHand?: number;
   lowStockThreshold?: number;
+  variants?: AdminProductVariantInput[];
   category: string;
   brand: string;
   isActive?: boolean;

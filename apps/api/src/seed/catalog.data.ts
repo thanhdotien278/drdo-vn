@@ -13,6 +13,17 @@ export interface SeedBrand {
   displayOrder: number;
 }
 
+export interface SeedProductVariant {
+  sku: string;
+  label: string;
+  price: number;
+  salePrice: number | null;
+  stockOnHand: number;
+  stockReserved?: number;
+  lowStockThreshold?: number;
+  isActive?: boolean;
+}
+
 export interface SeedProduct {
   name: string;
   slug: string;
@@ -30,6 +41,7 @@ export interface SeedProduct {
   salePrice: number | null;
   stockOnHand: number;
   stockReserved: number;
+  variants?: SeedProductVariant[];
   soldCount: number;
   ratingAverage: number;
   ratingCount: number;
@@ -74,6 +86,24 @@ export const seedProducts: SeedProduct[] = [
     salePrice: 429000,
     stockOnHand: 48,
     stockReserved: 3,
+    variants: [
+      {
+        sku: 'LRP-EFC-400',
+        label: '400ml',
+        price: 495000,
+        salePrice: 429000,
+        stockOnHand: 48,
+        stockReserved: 3,
+      },
+      {
+        sku: 'LRP-EFC-200',
+        label: '200ml',
+        price: 335000,
+        salePrice: 289000,
+        stockOnHand: 30,
+        stockReserved: 0,
+      },
+    ],
     soldCount: 320,
     ratingAverage: 4.7,
     ratingCount: 128,
@@ -146,6 +176,25 @@ export const seedProducts: SeedProduct[] = [
     salePrice: 299000,
     stockOnHand: 35,
     stockReserved: 5,
+    variants: [
+      {
+        sku: 'SBM-TNR-150',
+        label: '150ml',
+        price: 350000,
+        salePrice: 299000,
+        stockOnHand: 35,
+        stockReserved: 5,
+      },
+      {
+        sku: 'SBM-TNR-030',
+        label: '30ml (Mini)',
+        price: 120000,
+        salePrice: null,
+        stockOnHand: 3,
+        stockReserved: 0,
+        lowStockThreshold: 5,
+      },
+    ],
     soldCount: 510,
     ratingAverage: 4.6,
     ratingCount: 312,
@@ -194,6 +243,24 @@ export const seedProducts: SeedProduct[] = [
     salePrice: 239000,
     stockOnHand: 70,
     stockReserved: 8,
+    variants: [
+      {
+        sku: 'TOR-NIA-030',
+        label: '30ml',
+        price: 290000,
+        salePrice: 239000,
+        stockOnHand: 70,
+        stockReserved: 8,
+      },
+      {
+        sku: 'TOR-NIA-060',
+        label: '60ml',
+        price: 490000,
+        salePrice: 429000,
+        stockOnHand: 25,
+        stockReserved: 0,
+      },
+    ],
     soldCount: 640,
     ratingAverage: 4.5,
     ratingCount: 389,

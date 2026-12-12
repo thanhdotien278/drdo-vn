@@ -20,6 +20,7 @@ import { AdminReviewsPage } from './pages/admin/AdminReviewsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminTaxonomyPage } from './pages/admin/AdminTaxonomyPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { CartPage } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { EmployeeOrderDetailPage } from './pages/EmployeeOrderDetailPage';
@@ -116,6 +117,7 @@ export function App() {
           <Route path="promotions" element={<AdminPromotionsPage />} />
           <Route path="coupons" element={<AdminCouponsPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />
+          <Route path="audit-logs" element={<AdminAuditLogsPage />} />
           <Route path="staff" element={<AdminStaffPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />

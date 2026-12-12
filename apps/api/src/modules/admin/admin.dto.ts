@@ -29,6 +29,22 @@ export interface AdminProductImageDto {
   isPrimary: boolean;
 }
 
+export interface AdminProductVariantDto {
+  id: string;
+  sku: string;
+  label: string;
+  price: number;
+  salePrice: number | null;
+  effectivePrice: number;
+  stockOnHand: number;
+  stockReserved: number;
+  availableStock: number;
+  lowStockThreshold: number;
+  imageUrl: string;
+  isActive: boolean;
+  displayOrder: number;
+}
+
 export interface AdminProductDto {
   id: string;
   name: string;
@@ -45,6 +61,7 @@ export interface AdminProductDto {
   salePrice: number | null;
   effectivePrice: number;
   images: AdminProductImageDto[];
+  variants: AdminProductVariantDto[];
   category: CategoryDto | null;
   brand: BrandDto | null;
   stockOnHand: number;
@@ -65,6 +82,7 @@ export interface AdminCustomerDto {
   fullName: string;
   phone: string;
   status: UserStatus;
+  orderCount?: number;
   createdAt: string;
   lastLoginAt: string | null;
 }
@@ -158,6 +176,26 @@ export function toAdminProductDto(product: ProductDocument): AdminProductDto {
       alt: image.alt ?? '',
       isPrimary: image.isPrimary ?? false,
     })),
+    variants: (product.variants ?? []).map((variant, index) => {
+      const vSale = typeof variant.salePrice === 'number' ? variant.salePrice : null;
+      const vEffective =
+        vSale !== null && vSale > 0 && vSale < variant.price ? vSale : variant.price;
+      return {
+        id: String((variant as { _id?: unknown })._id ?? ''),
+        sku: variant.sku,
+        label: variant.label,
+        price: variant.price,
+        salePrice: vSale,
+        effectivePrice: variant.effectivePrice ?? vEffective,
+        stockOnHand: variant.stockOnHand ?? 0,
+        stockReserved: variant.stockReserved ?? 0,
+        availableStock: Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0)),
+        lowStockThreshold: variant.lowStockThreshold ?? 5,
+        imageUrl: variant.imageUrl ?? '',
+        isActive: variant.isActive ?? true,
+        displayOrder: variant.displayOrder ?? index,
+      };
+    }),
     category: populated<CategoryDocument, CategoryDto>(product.category, toCategoryDto),
     brand: populated<BrandDocument, BrandDto>(product.brand, toBrandDto),
     stockOnHand: product.stockOnHand,
@@ -173,13 +211,14 @@ export function toAdminProductDto(product: ProductDocument): AdminProductDto {
   };
 }
 
-export function toAdminCustomerDto(user: UserDocument): AdminCustomerDto {
+export function toAdminCustomerDto(user: UserDocument, orderCount?: number): AdminCustomerDto {
   return {
     id: String(user._id),
     email: user.email,
     fullName: user.fullName,
     phone: user.phone ?? '',
     status: user.status,
+    ...(orderCount !== undefined ? { orderCount } : {}),
     createdAt: user.createdAt.toISOString(),
     lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
   };

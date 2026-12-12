@@ -137,10 +137,14 @@ test('refresh token rotates on /auth/refresh and reuse revokes the session famil
   const cookie2 = extractRefreshCookie(refresh1.cookies);
   assert.notEqual(cookie1, cookie2);
 
-  // Replaying cookie1 must fail with REFRESH_TOKEN_REUSED and revoke cookie2's family.
+  // Replaying cookie1 must fail with REFRESH_TOKEN_REUSED, clear cookie, and revoke cookie2's family.
   const replay = await api('POST', '/api/auth/refresh', { cookie: cookie1 });
   assert.equal(replay.status, 401);
   assert.equal(errorCode(replay.body), 'REFRESH_TOKEN_REUSED');
+  assert.ok(
+    replay.cookies.some((c) => c.startsWith('drdo_refresh_token=;')),
+    `Expected cleared drdo_refresh_token cookie on 401, got: ${JSON.stringify(replay.cookies)}`,
+  );
 
   const afterReuse = await api('POST', '/api/auth/refresh', { cookie: cookie2 });
   assert.equal(afterReuse.status, 401);
@@ -303,4 +307,58 @@ test('PATCH /auth/password revokes old refresh cookies and issues a working new 
 
   assert.equal((await api('POST', '/api/auth/refresh', { cookie: oldCookie })).status, 401);
   assert.equal((await api('POST', '/api/auth/refresh', { cookie: newCookie })).status, 200);
+});
+
+test('forgot-password returns 503 EMAIL_SERVICE_UNAVAILABLE and cleans up token when email fails', async () => {
+  const { env } = await import('../../config/env.js');
+  const { PasswordResetTokenModel } = await import('../../models/PasswordResetToken.js');
+  const { UserModel } = await import('../../models/User.js');
+
+  const mutableEnv = env as { nodeEnv: string; resendApiKey: string };
+  const origNodeEnv = mutableEnv.nodeEnv;
+  const origApiKey = mutableEnv.resendApiKey;
+  const origFetch = globalThis.fetch;
+
+  const user = await UserModel.findOne({ email: 'wave0@test.dev' }).exec();
+  assert.ok(user);
+  await PasswordResetTokenModel.deleteMany({ userId: user._id }).exec();
+
+  try {
+    // 1) Missing RESEND_API_KEY in production -> 503 EMAIL_SERVICE_UNAVAILABLE
+    mutableEnv.nodeEnv = 'production';
+    mutableEnv.resendApiKey = '';
+    const unconfigured = await api('POST', '/api/auth/forgot-password', {
+      body: { email: 'wave0@test.dev' },
+    });
+    assert.equal(unconfigured.status, 503);
+    assert.equal(errorCode(unconfigured.body), 'EMAIL_SERVICE_UNAVAILABLE');
+    assert.equal(
+      await PasswordResetTokenModel.countDocuments({ userId: user._id, usedAt: null }).exec(),
+      0,
+    );
+
+    // 2) Resend API failure -> 503 and cleans up the newly created token
+    mutableEnv.resendApiKey = 're_test_key';
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input).startsWith('https://api.resend.com/')) {
+        return new Response('upstream error', { status: 500 });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    const failedDelivery = await api('POST', '/api/auth/forgot-password', {
+      body: { email: 'wave0@test.dev' },
+    });
+    assert.equal(failedDelivery.status, 503);
+    assert.equal(errorCode(failedDelivery.body), 'EMAIL_SERVICE_UNAVAILABLE');
+    assert.equal(
+      await PasswordResetTokenModel.countDocuments({ userId: user._id, usedAt: null }).exec(),
+      0,
+      'undelivered reset token should be cleaned up on sendEmail failure',
+    );
+  } finally {
+    mutableEnv.nodeEnv = origNodeEnv;
+    mutableEnv.resendApiKey = origApiKey;
+    globalThis.fetch = origFetch;
+  }
 });

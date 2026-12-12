@@ -1,5 +1,5 @@
 ---
-stepsCompleted: ['step-01-validate-prerequisites', 'step-02-design-epics']
+stepsCompleted: ['step-01-validate-prerequisites', 'step-02-design-epics', 'step-03-create-stories']
 inputDocuments:
   - 'docs/prd.md'
   - 'docs/requirements.md'
@@ -682,3 +682,190 @@ So that đội vận hành phản ứng kịp thời và khách hàng có thông
 **Given** dịch vụ Telegram API hoặc nhà cung cấp SMTP/Resend bị timeout, sai cấu hình hoặc mất kết nối khi gửi thông báo đơn hàng
 **When** xảy ra lỗi gửi bất đồng bộ
 **Then** lỗi được bắt và ghi log an toàn không làm lộ token/secrets hay PII nhạy cảm, đồng thời request `POST /api/orders` và API hủy đơn vẫn trả thành công như bình thường (`FR-19.3`, `NFR-05`).
+
+
+---
+
+## Epic 5: Khuyến mãi, Mã giảm giá, Loyalty & 4 Hạng thành viên
+
+Khách hàng áp mã giảm giá (kể cả Guest với mã công khai), hưởng ngưỡng freeship tốt nhất theo hạng thành viên, đổi điểm khi thanh toán, tự động nhận hoàn điểm khi hủy trước `shipped` và tích điểm 1 lần duy nhất khi đơn `delivered`; Admin toàn quyền quản trị Promotions, Coupons, 4 Hạng thành viên và điều chỉnh điểm thủ công có kiểm toán.
+
+### Story 5.1: Quản trị Khuyến mãi & Mã giảm giá (Admin Promotions & Coupons)
+
+As an Admin,
+I want tạo, chỉnh sửa, bật/tắt và xóa mềm các chương trình Khuyến mãi (`percentage`/`fixed_amount`, thời gian, phạm vi sản phẩm/danh mục/thương hiệu, hạng thành viên) cùng mã Coupon giới hạn lượt dùng,
+So that cửa hàng chủ động vận hành chiến dịch ưu đãi mà vẫn kiểm soát chặt ngân sách và phân quyền.
+
+**Acceptance Criteria:**
+
+**Given** Admin đăng nhập và truy cập quản trị Promotions (`/api/admin/promotions*`, `AdminPromotionsPage`)
+**When** Admin tạo/sửa/bật-tắt/xóa mềm chương trình khuyến mãi với `discountType` (`'percentage'` kèm `maxDiscountAmount` hoặc `'fixed_amount'`), `discountValue`, khung thời gian `[startAt, endAt]`, `minOrderTotal`, phạm vi `productIds`/`categoryIds`/`brandIds` và `tierCodes`
+**Then** dữ liệu được kiểm định bằng Zod, lưu vào `PROMOTIONS` và ghi `AuditLog` (`FR-16.1`, `FR-16.2`, `FR-19.4`, `UX-DR11`).
+
+**Given** Admin đăng nhập và truy cập quản trị Coupons (`/api/admin/coupons*`, `AdminCouponsPage`)
+**When** Admin tạo/sửa/bật-tắt/xóa mềm mã Coupon gắn với 1 `promotionId`, có `code` (unique case-insensitive), `usageLimitTotal` và `usageLimitPerCustomer`
+**Then** trùng mã (không phân biệt hoa thường) bị từ chối với lỗi `409`; mọi thay đổi lưu vào `COUPONS` và ghi `AuditLog` (`FR-16.1`, `FR-16.3`, `FR-19.4`).
+
+**Given** Employee hoặc Customer cố gọi bất kỳ route nào dưới `/api/admin/promotions*` hoặc `/api/admin/coupons*`
+**When** request gửi tới backend
+**Then** trả `403 FORBIDDEN` (`FR-16.1`, `FR-02.3`).
+
+### Story 5.2: Áp dụng Coupon tại Preview/Checkout (Tương thích Guest & Variant) & Nhả Coupon khi Hủy Đơn
+
+As a Guest hoặc Customer,
+I want nhập tối đa 1 mã giảm giá khi đặt hàng để thấy mức giảm chính xác hoặc thông báo lỗi cụ thể, và lượt dùng coupon được nhả lại tự động khi đơn bị hủy trước khi giao,
+So that việc áp dụng khuyến mãi luôn minh bạch, chính xác theo biến thể và không mất lượt oan.
+
+**Acceptance Criteria:**
+
+**Given** Guest hoặc Customer gửi `couponCode` trong `POST /api/orders/preview` hoặc `POST /api/orders`
+**When** server kiểm định điều kiện mã giảm giá
+**Then** chỉ cho phép tối đa 1 coupon/đơn (không cộng dồn) và kiểm tra đúng thứ tự 9 mã lỗi chuẩn: `COUPON_NOT_FOUND` → `COUPON_INACTIVE` → `COUPON_NOT_STARTED` → `COUPON_EXPIRED` → `COUPON_TIER_INELIGIBLE` → `COUPON_MIN_ORDER_NOT_MET` → `COUPON_NOT_APPLICABLE` → `COUPON_USAGE_LIMIT_REACHED` → `COUPON_CUSTOMER_LIMIT_REACHED` (`FR-16.3`, `UX-DR9`)
+**And** Guest áp dụng được coupon công khai, nhưng nếu coupon có ràng buộc `tierCodes` hoặc `usageLimitPerCustomer` thì bị từ chối rõ ràng với mã lỗi tương ứng (`FR-16.3`).
+
+**Given** coupon hợp lệ và chương trình khuyến mãi có phạm vi `productIds`/`categoryIds`/`brandIds`
+**When** tính toán giảm giá cho đơn hàng gồm nhiều dòng `variant`
+**Then** **discount base** chỉ tính trên tổng các dòng khớp phạm vi, áp dụng trần `maxDiscountAmount` (nếu `percentage`), ghi nhận `discountAmount` và `couponRef` vào khối 7 trường `totals` (`grandTotal >= 0`), đồng thời tạo bản ghi `COUPON_REDEMPTIONS` với `status = 'applied'` (unique theo `orderId`) khi tạo đơn (`FR-16.2`, `FR-16.4`, `NFR-03`).
+
+**Given** một đơn hàng có áp dụng coupon bị hủy trước `shipped` (do Customer tự hủy `pending`, Guest tự hủy `pending` hoặc Staff hủy `pending`/`processing`)
+**When** thao tác hủy hoàn tất
+**Then** bản ghi `COUPON_REDEMPTIONS` của đơn chuyển từ `applied -> released` và ghi `releasedAt` (idempotent 1 lần/đơn), trả lại lượt sử dụng cho tổng lượt và lượt mỗi khách (`FR-16.4`, `NFR-03`).
+
+### Story 5.3: Sổ cái Loyalty Append-Only, 4 Hạng thành viên & Tích điểm 1 lần tại `delivered`
+
+As a Customer (và Admin quản trị Loyalty),
+I want xem số dư điểm, hạng thành viên (Đồng/Bạc/Vàng/Bạch Kim), tiến độ lên hạng, hưởng ngưỡng freeship tốt nhất và tự động nhận điểm thưởng khi đơn giao thành công (`delivered`),
+So that quyền lợi khách hàng thân thiết minh bạch, không bị gian lận trên đơn COD và luôn truy vết được qua sổ cái.
+
+**Acceptance Criteria:**
+
+**Given** hệ thống khởi tạo 4 hạng thành viên trong `MEMBERSHIP_TIERS` (Đồng: 0 / `1.0x`, Bạc: 2.000 / `1.1x` / freeship `>= 500.000đ`, Vàng: 5.000 / `1.25x` / freeship `>= 300.000đ`, Bạch Kim: 15.000 / `1.5x` / luôn freeship)
+**When** Customer gọi `GET /api/loyalty`
+**Then** số dư hiện tại, tổng điểm tích lũy trọn đời và hạng thành viên (chỉ nâng hạng theo tổng điểm tích lũy trọn đời) được suy xuất hoàn toàn từ append-only `LOYALTY_LEDGER`, trả kèm tiến độ lên hạng tiếp theo và lịch sử bút toán (`FR-18.1`, `FR-18.5`).
+
+**Given** đơn hàng của một Customer chuyển trạng thái `shipped -> delivered`
+**When** trạng thái `delivered` được lưu
+**Then** hệ thống tự động ghi đúng 1 bút toán `type = 'accrual'` vào `LOYALTY_LEDGER` (bảo vệ bằng unique partial index trên `(orderId, type='accrual')` để không bao giờ cộng đúp — `NFR-03`) với công thức `earnBase = max(0, grandTotal - shippingFee)`, `basePoints = floor(earnBase / 1000)`, `awarded = floor(basePoints * tierEarnMultiplier)` theo hạng tại thời điểm giao (`FR-18.2`)
+**And** đơn ở trạng thái `pending`, `processing`, `shipped`, `cancelled`, đơn vừa `paid` chưa `delivered` hoặc đơn Guest (`userId = null`) tuyệt đối không tích điểm (`FR-18.2`).
+
+**Given** Customer tính phí ship tại `POST /api/orders/preview` và `POST /api/orders`
+**When** cả `SiteSetting.freeShippingThreshold` chung và hạng thành viên đều có quy định freeship
+**Then** hệ thống chọn ngưỡng có lợi nhất (nhỏ nhất, hoặc luôn miễn phí với Bạch Kim) và đánh giá trên `subtotal - discountAmount` (trước khi trừ điểm) (`FR-18.5`).
+
+**Given** Admin mở `/api/admin/loyalty*` (`AdminLoyaltyPage`)
+**When** Admin cấu hình hạng hoặc thực hiện điều chỉnh điểm thủ công (`type = 'adjustment'`) cho 1 Customer
+**Then** bắt buộc nhập lý do (thiếu lý do trả `400`), ghi bút toán vào `LOYALTY_LEDGER` và ghi `AuditLog`; Employee/Customer gọi route này nhận `403 FORBIDDEN` (`FR-18.6`, `FR-19.4`, `UX-DR11`).
+
+### Story 5.4: Đổi điểm Loyalty tại Checkout & Tự động Hoàn điểm khi Hủy trước `shipped`
+
+As a Customer,
+I want dùng điểm Loyalty để giảm giá khi đặt hàng và được tự động hoàn lại toàn bộ điểm đã tiêu nếu đơn bị hủy trước khi giao,
+So that tôi sử dụng điểm thưởng dễ dàng mà không sợ mất điểm khi đơn bị hủy.
+
+**Acceptance Criteria:**
+
+**Given** Customer gửi `pointsToRedeem` (> 0) trong `POST /api/orders/preview` hoặc `POST /api/orders`
+**When** `pointsToRedeem` là bội số của `100`, không vượt số dư hiện có trong `LOYALTY_LEDGER` và giá trị quy đổi (`pointsToRedeem * 10` VND) không vượt `20%` của `subtotal`
+**Then** hệ thống tính `pointsDiscountAmount = pointsToRedeem * 10`, cập nhật đầy đủ khối 7 trường `totals` (`grandTotal >= 0`), và khi tạo đơn sẽ ghi ngay bút toán `type = 'redemption'` vào `LOYALTY_LEDGER` (`FR-18.3`, `FR-16.4`, `UX-DR9`).
+
+**Given** Customer gửi `pointsToRedeem` không phải bội số của `100`, vượt số dư điểm hiện có, hoặc vượt mức trần `20%` của `subtotal` (hoặc Guest cố gửi `pointsToRedeem > 0`)
+**When** server kiểm định yêu cầu
+**Then** hệ thống từ chối thẳng với mã `400` kèm thông báo lỗi cụ thể, tuyệt đối không âm thầm tự giảm số điểm về ngưỡng trần (`FR-18.3`).
+
+**Given** một đơn hàng có `totals.pointsRedeemed > 0` bị hủy khi đang ở trạng thái `pending` hoặc `processing` (do Customer tự hủy `pending` hoặc Employee/Admin hủy `pending`/`processing`)
+**When** thao tác hủy hoàn tất
+**Then** hệ thống tự động ghi đúng 1 bút toán hoàn điểm (`type = 'refund'`, số điểm `+pointsRedeemed`) vào `LOYALTY_LEDGER` (đảm bảo idempotent 1 lần/đơn — không hoàn đúp khi gọi lại) (`FR-18.4`, `NFR-03`).
+
+
+---
+
+## Epic 6: Gắn kết Khách hàng (Wishlist, Reviews `delivered`, Banners) & Kiểm chứng Go-Live
+
+Khách hàng lưu Wishlist bền vững, viết đánh giá xác thực sau khi nhận hàng (`delivered`) qua hàng đợi kiểm duyệt của Employee/Admin, xem Banner theo lịch; đồng thời toàn hệ thống vượt qua kiểm chứng hồi quy tự động (API tests, `npm run smoke`, E2E Playwright 4 hành trình mobile/desktop) và sẵn sàng vận hành production trên Droplet + MongoDB Atlas kèm quy trình backup/restore.
+
+### Story 6.1: Danh sách Yêu thích Bền vững (`Wishlist`) & Chuyển nhanh sang Giỏ hàng
+
+As a Customer,
+I want lưu sản phẩm vào Wishlist bền vững, xem giá/trạng thái còn hàng thực tế và chuyển nhanh vào giỏ hàng theo biến thể,
+So that tôi dễ dàng theo dõi và quay lại mua những sản phẩm skincare quan tâm.
+
+**Acceptance Criteria:**
+
+**Given** Customer đăng nhập thao tác trên Wishlist (`GET /api/wishlist`, `POST /api/wishlist/items`, `DELETE /api/wishlist/items/:productId`)
+**When** thêm hoặc xóa sản phẩm ở cấp `Product`
+**Then** bản ghi được lưu bền vững trong `WISHLIST_ITEMS` theo từng Customer (không tạo dòng trùng), hiển thị giá và trạng thái còn hàng thực tế từ các variant đang active theo chuẩn Product Card (`FR-17.1`, `UX-DR6`)
+**And** sản phẩm bị chuyển sang `isActive = false` hoặc `isDeleted = true` sẽ bị ẩn khỏi danh sách hiển thị nhưng không xóa bản ghi `WISHLIST_ITEMS` trong DB (`FR-17.1`).
+
+**Given** Customer bấm "Chuyển vào giỏ" từ Wishlist (`POST /api/wishlist/items/:productId/move-to-cart` kèm `{ variantId? }`)
+**When** sản phẩm có 1 variant mặc định còn hàng (hoặc khách chọn 1 variant còn hàng trong modal chọn biến thể)
+**Then** sản phẩm được thêm vào Persistent Cart theo đúng `(productId, variantId)` trong giới hạn `availableStock` và phản hồi rõ ràng trên `CartDrawer` (`FR-17.1`, `UX-DR9`).
+
+### Story 6.2: Đánh giá Sản phẩm Xác thực theo Đơn `delivered` & Kiểm duyệt Review (Employee/Admin)
+
+As a Customer đã nhận hàng (`delivered`) và nhân sự vận hành (Employee/Admin),
+I want khách chỉ viết được đánh giá cho sản phẩm đã giao thành công và mọi đánh giá đi qua hàng đợi kiểm duyệt trước khi công khai,
+So that điểm xếp hạng sản phẩm trung thực, tin cậy và không bị spam.
+
+**Acceptance Criteria:**
+
+**Given** Customer đăng nhập gọi `GET /api/products/:productId/reviews/me` hoặc `POST /api/products/:productId/reviews` (1–5 sao + nội dung tùy chọn)
+**When** Customer có ít nhất 1 đơn hàng **`orderStatus = 'delivered'`** chứa `productId` đó và chưa từng đánh giá sản phẩm đó
+**Then** `GET .../reviews/me` trả `eligible: true`, `POST` tạo review trong `REVIEWS` với trạng thái `status = 'pending'` (1 review/sản phẩm/khách) (`FR-17.2`, `UX-DR8`)
+**And** nếu Customer chưa có đơn `delivered` chứa sản phẩm (kể cả đang `pending`/`processing`/`shipped`/`cancelled`) hoặc đã gửi review trước đó, backend từ chối với thông báo rõ ràng (`FR-17.2`).
+
+**Given** Customer chỉnh sửa (`PATCH /api/reviews/:id`) hoặc xóa (`DELETE /api/reviews/:id`) review của chính mình
+**When** review đang ở trạng thái `approved` được chỉnh sửa
+**Then** review tự động chuyển về `status = 'pending'` để chờ duyệt lại và tính lại `Product.ratingAverage`/`ratingCount` chỉ từ các review `approved` còn lại (`FR-17.2`).
+
+**Given** Employee (`/api/employee/reviews*`, `EmployeeReviewsPage`) hoặc Admin (`/api/admin/reviews*`, `AdminReviewsPage`) xử lý hàng đợi kiểm duyệt
+**When** duyệt (`approved`), từ chối (`rejected`) hoặc xóa một review
+**Then** trạng thái review cập nhật ngay, `GET /api/products/:productId/reviews` chỉ hiển thị review `approved`, `Product.ratingAverage` và `Product.ratingCount` được tính lại chính xác và mọi thao tác kiểm duyệt đều ghi `AuditLog` (`FR-10.3`, `FR-17.2`, `FR-19.4`, `UX-DR11`).
+
+### Story 6.3: Quản trị & Hiển thị Banner Trang chủ theo Lịch (`[startAt, endAt]`) với Ảnh `.webp`
+
+As an Admin (và khách ghé thăm trang chủ),
+I want tạo và lên lịch hiển thị Banner trang chủ kèm ảnh tự động nén `.webp`,
+So that chiến dịch nổi bật tự động bật/tắt đúng thời gian trên storefront mà không cần thao tác thủ công.
+
+**Acceptance Criteria:**
+
+**Given** Admin đăng nhập và thao tác trên `/api/admin/banners*` (`AdminBannersPage`)
+**When** tạo/sửa/bật-tắt/xóa mềm Banner gồm ảnh tải lên qua `StorageService`, tiêu đề, liên kết, `displayOrder`, lịch `[startAt, endAt]`
+**Then** ảnh tự động resize và nén `.webp` lưu tại `/uploads/banners`, DB lưu URL metadata trong `BANNERS` và mọi thao tác ghi đều tạo `AuditLog` (`FR-17.3`, `FR-12.2`, `FR-19.4`, `NFR-04`, `UX-DR11`)
+**And** Employee hoặc Customer gọi `/api/admin/banners*` bị chặn với `403 FORBIDDEN`.
+
+**Given** storefront gọi `GET /api/banners` để hiển thị trên `HomePage`
+**When** tải danh sách banner công khai
+**Then** chỉ trả các banner có `isActive = true`, `isDeleted = false` và thời điểm hiện tại nằm trong `[startAt, endAt]`, sắp theo `displayOrder`, hiển thị mượt trên Hero carousel chuẩn `Botanical Editorial` (`FR-17.3`, `UX-DR5`).
+
+### Story 6.4: Bộ Kiểm thử Tự động, Khôi phục `npm run smoke` & E2E Playwright 4 Hành trình
+
+As a đội ngũ phát triển và chủ sản phẩm,
+I want toàn bộ luồng nghiệp vụ, bảo mật, phân quyền và giao diện mobile/desktop được xác minh tự động bằng API tests, `npm run smoke` và Playwright E2E theo `docs/qa-feature-regression.md`,
+So that mọi lỗi hồi quy được phát hiện và khắc phục trước khi phát hành Release 1.
+
+**Acceptance Criteria:**
+
+**Given** toàn bộ tính năng của Epics 1–6 đã triển khai trên `apps/api` và `apps/web`
+**When** chạy `npm run seed` (2 lần liên tiếp), `npm run typecheck`, `npm run lint`, `npm run build`, `npm run test` (hoặc `npx vitest run --reporter=verbose`) và `npm run smoke`
+**Then** toàn bộ lệnh pass 100%, phủ đầy đủ kịch bản Release 1: Auth `HttpOnly` cookie rotation/reuse, Forgot/Reset Password, Rate Limit `429`, Variant stock reserve/deduct/release, Guest Checkout + `/orders/lookup`, khách tự hủy `pending` + nhả coupon + hoàn điểm, Loyalty tích 1 lần tại `delivered`, Review tại `delivered`, và Exact RBAC (`employee` bị chặn `paid -> unpaid` & `/admin/*`) (`NFR-06`).
+
+**Given** bộ kịch bản E2E Playwright chạy trên trình duyệt thật ở cả viewport mobile và desktop
+**When** thực thi trọn vẹn 4 hành trình chính: (1) Guest (tìm kiếm, lọc `skinTypes`, chọn variant, Cart Drawer, Guest Checkout VietQR, `/orders/lookup`, tự hủy `pending`); (2) Customer (đăng nhập gộp Guest Cart, dùng sổ địa chỉ/coupon/đổi điểm, nhận điểm & viết review sau khi đơn `delivered`); (3) Employee (lọc đơn, cập nhật trạng thái + nhập vận đơn, xác nhận `unpaid -> paid`, duyệt review, bị chặn đảo `paid -> unpaid`); (4) Admin (cấu hình `/admin/settings`, quản lý product/variant/WebP, đảo `paid -> unpaid`, kiểm tra Dashboard & `AuditLog`)
+**Then** cả 4 hành trình pass không lỗi console, đạt kiểm tra accessibility cơ bản (`focus-visible`, labels, contrast, keyboard navigation) theo `docs/qa-feature-regression.md` (`NFR-06`, `UX-DR12`).
+
+### Story 6.5: Checklist Triển khai Production (Droplet/Nginx/PM2/Atlas) & Quy trình Backup/Restore
+
+As a chủ cửa hàng và kỹ sư vận hành,
+I want có tài liệu & script triển khai production chuẩn cùng quy trình sao lưu/khôi phục đã kiểm chứng cho cả MongoDB Atlas và `/uploads`,
+So that DrDo.vn sẵn sàng Go-Live ổn định, có HTTPS và phục hồi được dữ liệu khi xảy ra sự cố.
+
+**Acceptance Criteria:**
+
+**Given** hạ tầng mục tiêu là DigitalOcean Droplet + Nginx + PM2 + MongoDB Atlas
+**When** chuẩn bị bộ cấu hình và checklist Go-Live
+**Then** tài liệu hóa đầy đủ cấu hình Nginx (HTTPS qua Certbot, reverse proxy `/api`, phục vụ `/uploads/**`, `/sitemap.xml`, `/robots.txt`, chuyển hướng bot OG `/products/:slug`), cấu hình PM2 reload hạn chế downtime, danh mục biến môi trường production (JWT secrets, CORS whitelist, MongoDB Atlas URI, SMTP/Resend, Telegram Bot) và xác minh log lỗi server không rò rỉ secrets hay PII (`NFR-05`).
+
+**Given** hệ thống lưu dữ liệu ở MongoDB Atlas và ảnh WebP cục bộ dưới `/uploads/products`, `/uploads/banners`
+**When** thiết lập script & lịch trình sao lưu định kỳ và chạy diễn tập khôi phục thử trên môi trường staging/test
+**Then** dữ liệu MongoDB và toàn bộ ảnh `/uploads` được khôi phục nguyên vẹn, `/health` trả `200` và ảnh sản phẩm/banner hiển thị bình thường sau khôi phục (`NFR-05`).

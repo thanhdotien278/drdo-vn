@@ -5,6 +5,7 @@ import { BannerStrip } from '../components/BannerStrip';
 import { ProductGrid } from '../components/ProductCard';
 import { LoadingGrid, StateBlock } from '../components/StateBlock';
 import { useAsync } from '../hooks/useAsync';
+import { useDocumentMeta } from '../hooks/useDocumentMeta';
 import type { Category, FeaturedProducts } from '../types/catalog';
 import { formatRating } from '../utils/format';
 
@@ -146,6 +147,13 @@ export function HomePage() {
   const featured = useAsync<FeaturedProducts>(async () => (await fetchFeaturedProducts()).data, []);
   const categories = useAsync<Category[]>(async () => (await fetchCategories()).data, []);
   const location = useLocation();
+
+  useDocumentMeta({
+    title: 'DRDO — Chăm sóc da dịu lành từ thiên nhiên',
+    description:
+      'DRDO — chăm sóc da dịu lành từ thiên nhiên: toner trà xanh, serum, kem dưỡng rau má với thành phần lành tính, an toàn cho mọi loại da.',
+    canonicalPath: '/',
+  });
 
   useEffect(() => {
     if (location.hash) {

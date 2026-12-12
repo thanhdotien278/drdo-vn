@@ -9,10 +9,23 @@ import {
 import { ApiRequestError } from '../../api/client';
 import { Pagination } from '../../components/Pagination';
 import { StateBlock } from '../../components/StateBlock';
+import {
+  Badge,
+  Button,
+  Dialog,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  type BadgeVariant,
+} from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
-import type { AdminCustomerDetail } from '../../types/admin';
-import type { AdminCustomerLoyalty } from '../../types/loyalty';
+import type { AdminCustomer, AdminCustomerDetail } from '../../types/admin';
 import type { PageMeta } from '../../types/catalog';
+import type { AdminCustomerLoyalty } from '../../types/loyalty';
 import { formatVnd } from '../../utils/format';
 import {
   formatDateTime,
@@ -20,6 +33,18 @@ import {
   ORDER_STATUS_LABELS,
   PAYMENT_STATUS_LABELS,
 } from '../../utils/labels';
+
+const STATUS_LABELS: Record<AdminCustomer['status'], string> = {
+  active: 'Hoạt động',
+  blocked: 'Đã khóa',
+  inactive: 'Chưa kích hoạt',
+};
+
+const STATUS_BADGE_VARIANT: Record<AdminCustomer['status'], BadgeVariant> = {
+  active: 'sage',
+  blocked: 'sale',
+  inactive: 'default',
+};
 
 export function AdminCustomerDetailPage() {
   const { id = '' } = useParams();
@@ -36,21 +61,27 @@ export function AdminCustomerDetailPage() {
   const [reasonInput, setReasonInput] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [statusNote, setStatusNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function toggleBlock() {
+  function openStatusDialog() {
+    setStatusNote('');
+    setActionError(null);
+    setStatusDialogOpen(true);
+  }
+
+  async function handleConfirmStatus(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     const customer = detail.data?.customer;
     if (!customer) return;
     const next = customer.status === 'blocked' ? 'active' : 'blocked';
-    const question =
-      next === 'blocked'
-        ? `Khóa tài khoản "${customer.fullName}"? Khách sẽ không đăng nhập được nữa.`
-        : `Mở khóa tài khoản "${customer.fullName}"?`;
-    if (!window.confirm(question)) return;
     setActionError(null);
     setBusy(true);
     try {
-      await setAdminCustomerStatus(customer.id, next);
+      await setAdminCustomerStatus(customer.id, next, statusNote.trim() || undefined);
+      setStatusDialogOpen(false);
+      setStatusNote('');
       detail.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
@@ -85,64 +116,87 @@ export function AdminCustomerDetailPage() {
   }
 
   if (detail.status === 'loading') {
-    return (
-      <div className="page">
-        <StateBlock title="Đang tải khách hàng…" />
-      </div>
-    );
+    return <StateBlock title="Đang tải khách hàng…" />;
   }
 
   if (detail.status === 'error' || !detail.data) {
-    const notFound = detail.error instanceof ApiRequestError && detail.error.status === 404;
+    const notFound =
+      detail.error instanceof ApiRequestError &&
+      (detail.error.status === 404 || detail.error.status === 400);
     return (
-      <div className="page">
-        <StateBlock
-          title={notFound ? 'Không tìm thấy khách hàng' : 'Không tải được khách hàng'}
-          description={notFound ? undefined : detail.error?.message}
-          actionLabel={notFound ? undefined : 'Thử lại'}
-          onAction={notFound ? undefined : detail.reload}
-        />
-      </div>
+      <StateBlock
+        title={notFound ? 'Không tìm thấy khách hàng' : 'Không tải được khách hàng'}
+        description={notFound ? detail.error?.message : detail.error?.message}
+        actionLabel={notFound ? undefined : 'Thử lại'}
+        onAction={notFound ? undefined : detail.reload}
+      />
     );
   }
 
   const { customer, orders } = detail.data;
+  const nextActionIsBlock = customer.status !== 'blocked';
 
   return (
-    <div className="page admin-page">
-      <nav className="breadcrumb" aria-label="Đường dẫn">
-        <Link to="/admin/customers">Khách hàng</Link>
+    <div className="flex flex-col gap-5">
+      <nav className="flex items-center gap-2 text-sm text-text-muted" aria-label="Đường dẫn">
+        <Link to="/admin/customers" className="text-forest hover:underline">
+          Khách hàng
+        </Link>
         <span aria-hidden="true">/</span>
-        <span>{customer.fullName}</span>
+        <span className="text-forest-deep font-medium">{customer.fullName}</span>
       </nav>
 
-      <div className="admin-page__header">
-        <div>
-          <h1>{customer.fullName}</h1>
-          <p className="muted">
-            {customer.email}
-            {customer.phone ? ` · ${customer.phone}` : ''} · Đăng ký{' '}
-            {formatDateTime(customer.createdAt)}
-          </p>
+      <section className="rounded-[14px] border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-2xl font-semibold text-forest-deep m-0">
+                {customer.fullName}
+              </h1>
+              <Badge variant={STATUS_BADGE_VARIANT[customer.status]}>
+                {STATUS_LABELS[customer.status]}
+              </Badge>
+            </div>
+            <p className="text-sm text-text-muted m-0">
+              {customer.email}
+              {customer.phone ? ` · ${customer.phone}` : ''}
+            </p>
+            <p className="text-xs text-text-muted m-0">
+              Đăng ký: {formatDateTime(customer.createdAt)}
+              {customer.lastLoginAt
+                ? ` · Đăng nhập gần nhất: ${formatDateTime(customer.lastLoginAt)}`
+                : ' · Chưa đăng nhập'}
+            </p>
+          </div>
+          <Button
+            variant={customer.status === 'blocked' ? 'outline' : 'danger'}
+            disabled={busy}
+            onClick={openStatusDialog}
+          >
+            {customer.status === 'blocked' ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
+          </Button>
         </div>
-        <button
-          type="button"
-          className={customer.status === 'blocked' ? 'button button--outline' : 'button button--danger'}
-          disabled={busy}
-          onClick={() => void toggleBlock()}
-        >
-          {customer.status === 'blocked' ? 'Mở khóa tài khoản' : 'Khóa tài khoản'}
-        </button>
-      </div>
+      </section>
 
-      {actionError ? (
-        <p className="error-text" role="alert">
+      {actionError && !statusDialogOpen ? (
+        <div
+          className="rounded-[10px] border border-danger/30 bg-danger/10 px-4 py-3 text-sm font-medium text-danger"
+          role="alert"
+        >
           {actionError}
-        </p>
+        </div>
       ) : null}
 
-      <section className="checkout-panel" aria-labelledby="customer-loyalty-heading">
-        <h2 id="customer-loyalty-heading">Điểm thưởng</h2>
+      <section
+        className="flex flex-col gap-4 rounded-[14px] border border-border bg-surface p-5"
+        aria-labelledby="customer-loyalty-heading"
+      >
+        <h2
+          id="customer-loyalty-heading"
+          className="font-display text-lg font-semibold text-forest-deep m-0"
+        >
+          Điểm thưởng
+        </h2>
         {loyalty.status === 'loading' ? (
           <StateBlock title="Đang tải điểm thưởng…" />
         ) : loyalty.status === 'error' || !loyalty.data ? (
@@ -154,93 +208,103 @@ export function AdminCustomerDetailPage() {
           />
         ) : (
           <>
-            <div className="metric-grid">
-              <div className="metric-card">
-                <p className="metric-card__label">Số dư điểm</p>
-                <p className="metric-card__value">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-[10px] border border-border bg-cream/60 p-4">
+                <p className="text-xs uppercase tracking-wider text-text-muted m-0">Số dư điểm</p>
+                <p className="mt-1 font-display text-2xl font-semibold text-forest-deep m-0">
                   {loyalty.data.data.summary.balance.toLocaleString('vi-VN')}
                 </p>
               </div>
-              <div className="metric-card">
-                <p className="metric-card__label">Hạng thành viên</p>
-                <p className="metric-card__value">
+              <div className="rounded-[10px] border border-border bg-cream/60 p-4">
+                <p className="text-xs uppercase tracking-wider text-text-muted m-0">
+                  Hạng thành viên
+                </p>
+                <p className="mt-1 font-display text-2xl font-semibold text-forest-deep m-0">
                   {loyalty.data.data.summary.tier?.name ?? loyalty.data.data.summary.tierCode}
                 </p>
               </div>
-              <div className="metric-card">
-                <p className="metric-card__label">Điểm tích lũy</p>
-                <p className="metric-card__value">
+              <div className="rounded-[10px] border border-border bg-cream/60 p-4">
+                <p className="text-xs uppercase tracking-wider text-text-muted m-0">
+                  Điểm tích lũy
+                </p>
+                <p className="mt-1 font-display text-2xl font-semibold text-forest-deep m-0">
                   {loyalty.data.data.summary.lifetimeEarned.toLocaleString('vi-VN')}
                 </p>
               </div>
             </div>
 
-            <form className="staff-toolbar" onSubmit={handleAdjust}>
-              <div className="form-field">
-                <label htmlFor="adjust-points">Điểm điều chỉnh (+/−)</label>
-                <input
-                  id="adjust-points"
-                  type="number"
-                  step={1}
-                  value={pointsInput}
-                  onChange={(event) => setPointsInput(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="adjust-reason">Lý do (bắt buộc)</label>
-                <input
-                  id="adjust-reason"
-                  value={reasonInput}
-                  maxLength={500}
-                  onChange={(event) => setReasonInput(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-field">
-                <button type="submit" className="button button--primary" disabled={adjusting}>
-                  {adjusting ? 'Đang lưu…' : 'Điều chỉnh điểm'}
-                </button>
-              </div>
+            <form
+              className="flex flex-col gap-3 rounded-[10px] border border-border bg-ivory/50 p-4 sm:flex-row sm:items-end"
+              onSubmit={handleAdjust}
+            >
+              <Input
+                id="adjust-points"
+                label="Điểm điều chỉnh (+/−)"
+                type="number"
+                step={1}
+                value={pointsInput}
+                onChange={(event) => setPointsInput(event.target.value)}
+                required
+                wrapperClassName="sm:w-44"
+              />
+              <Input
+                id="adjust-reason"
+                label="Lý do"
+                value={reasonInput}
+                maxLength={500}
+                onChange={(event) => setReasonInput(event.target.value)}
+                required
+                wrapperClassName="flex-1"
+              />
+              <Button type="submit" variant="primary" disabled={adjusting}>
+                {adjusting ? 'Đang lưu…' : 'Điều chỉnh điểm'}
+              </Button>
             </form>
 
             {loyalty.data.data.items.length === 0 ? (
-              <p className="muted">Chưa có giao dịch điểm nào.</p>
+              <p className="text-sm text-text-muted m-0">Chưa có giao dịch điểm nào.</p>
             ) : (
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>Thời gian</th>
-                    <th>Loại</th>
-                    <th>Đơn hàng</th>
-                    <th>Điểm</th>
-                    <th>Số dư sau</th>
-                    <th>Ghi chú</th>
-                  </tr>
-                </thead>
-                <tbody>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Thời gian</TableHead>
+                    <TableHead>Loại</TableHead>
+                    <TableHead>Đơn hàng</TableHead>
+                    <TableHead>Điểm</TableHead>
+                    <TableHead>Số dư sau</TableHead>
+                    <TableHead>Ghi chú</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {loyalty.data.data.items.map((entry) => (
-                    <tr key={entry.id}>
-                      <td className="muted">{formatDateTime(entry.createdAt)}</td>
-                      <td>{LOYALTY_KIND_LABELS[entry.kind]}</td>
-                      <td>
+                    <TableRow key={entry.id}>
+                      <TableCell className="text-text-muted">
+                        {formatDateTime(entry.createdAt)}
+                      </TableCell>
+                      <TableCell>{LOYALTY_KIND_LABELS[entry.kind]}</TableCell>
+                      <TableCell>
                         {entry.orderNo ? (
-                          <Link to={`/admin/orders/${entry.orderNo}`}>{entry.orderNo}</Link>
+                          <Link
+                            to={`/admin/orders/${entry.orderNo}`}
+                            className="text-forest hover:underline"
+                          >
+                            {entry.orderNo}
+                          </Link>
                         ) : (
                           '—'
                         )}
-                      </td>
-                      <td>
+                      </TableCell>
+                      <TableCell className="font-medium">
                         {entry.delta > 0
                           ? `+${entry.delta.toLocaleString('vi-VN')}`
                           : entry.delta.toLocaleString('vi-VN')}
-                      </td>
-                      <td>{entry.balanceAfter.toLocaleString('vi-VN')}</td>
-                      <td className="muted">{entry.reason || '—'}</td>
-                    </tr>
+                      </TableCell>
+                      <TableCell>{entry.balanceAfter.toLocaleString('vi-VN')}</TableCell>
+                      <TableCell className="text-text-muted">{entry.reason || '—'}</TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             )}
             {loyalty.data.meta.totalPages > 1 ? (
               <Pagination meta={loyalty.data.meta} onPageChange={setLoyaltyPage} />
@@ -249,45 +313,112 @@ export function AdminCustomerDetailPage() {
         )}
       </section>
 
-      <section className="checkout-panel" aria-labelledby="customer-orders-heading">
-        <h2 id="customer-orders-heading">Lịch sử đơn hàng ({orders.length})</h2>
+      <section
+        className="flex flex-col gap-4 rounded-[14px] border border-border bg-surface p-5"
+        aria-labelledby="customer-orders-heading"
+      >
+        <h2
+          id="customer-orders-heading"
+          className="font-display text-lg font-semibold text-forest-deep m-0"
+        >
+          Lịch sử đơn hàng ({orders.length})
+        </h2>
         {orders.length === 0 ? (
-          <p className="muted">Khách hàng chưa có đơn hàng nào.</p>
+          <p className="text-sm text-text-muted m-0">Khách hàng chưa có đơn hàng nào.</p>
         ) : (
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Mã đơn</th>
-                <th>Ngày đặt</th>
-                <th>Trạng thái</th>
-                <th>Thanh toán</th>
-                <th>Tổng</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Mã đơn</TableHead>
+                <TableHead>Ngày đặt</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead>Thanh toán</TableHead>
+                <TableHead className="text-right">Tổng</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {orders.map((order) => (
-                <tr key={order.id}>
-                  <td>
-                    <Link to={`/admin/orders/${order.orderNo}`}>{order.orderNo}</Link>
-                  </td>
-                  <td>{formatDateTime(order.createdAt)}</td>
-                  <td>
-                    <span className={`status status--${order.orderStatus}`}>
+                <TableRow key={order.id}>
+                  <TableCell className="font-medium">
+                    <Link
+                      to={`/admin/orders/${order.orderNo}`}
+                      className="text-forest hover:underline"
+                    >
+                      {order.orderNo}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="text-text-muted">
+                    {formatDateTime(order.createdAt)}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={order.orderStatus === 'cancelled' ? 'sale' : 'sage'}>
                       {ORDER_STATUS_LABELS[order.orderStatus]}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`status status--pay-${order.paymentStatus}`}>
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={order.paymentStatus === 'paid' ? 'forest' : 'default'}>
                       {PAYMENT_STATUS_LABELS[order.paymentStatus]}
-                    </span>
-                  </td>
-                  <td>{formatVnd(order.grandTotal)}</td>
-                </tr>
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-right font-medium">
+                    {formatVnd(order.grandTotal)}
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
       </section>
+
+      <Dialog
+        open={statusDialogOpen}
+        onClose={() => {
+          if (!busy) setStatusDialogOpen(false);
+        }}
+        title={nextActionIsBlock ? 'Khóa tài khoản khách hàng' : 'Mở khóa tài khoản khách hàng'}
+        description={
+          nextActionIsBlock
+            ? `Khách hàng "${customer.fullName}" (${customer.email}) sẽ bị thu hồi mọi phiên đăng nhập ngay lập tức.`
+            : `Khôi phục quyền đăng nhập cho "${customer.fullName}" (${customer.email}).`
+        }
+      >
+        <form className="flex flex-col gap-4" onSubmit={handleConfirmStatus}>
+          <Input
+            label="Ghi chú kiểm toán"
+            placeholder={
+              nextActionIsBlock
+                ? 'Ví dụ: Phát hiện gian lận đơn hàng…'
+                : 'Ví dụ: Đã xác minh thông tin khách hàng…'
+            }
+            maxLength={500}
+            value={statusNote}
+            onChange={(event) => setStatusNote(event.target.value)}
+            hint="Ghi chú sẽ được lưu vào nhật ký kiểm toán (AuditLog)."
+          />
+          {actionError ? (
+            <p className="text-xs font-medium text-danger m-0" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setStatusDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant={nextActionIsBlock ? 'danger' : 'primary'}
+              disabled={busy}
+            >
+              {busy ? 'Đang xử lý…' : nextActionIsBlock ? 'Xác nhận khóa' : 'Xác nhận mở khóa'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 }

@@ -59,7 +59,20 @@ export async function listAdminCustomers(
     UserModel.countDocuments(filter).exec(),
   ]);
 
-  return { items: users.map(toAdminCustomerDto), meta: buildPageMeta(page, limit, total) };
+  const userIds = users.map((user) => user._id);
+  const orderCounts =
+    userIds.length > 0
+      ? await OrderModel.aggregate<{ _id: Types.ObjectId; count: number }>([
+          { $match: { userId: { $in: userIds } } },
+          { $group: { _id: '$userId', count: { $sum: 1 } } },
+        ]).exec()
+      : [];
+  const countByUser = new Map(orderCounts.map((entry) => [String(entry._id), entry.count]));
+
+  return {
+    items: users.map((user) => toAdminCustomerDto(user, countByUser.get(String(user._id)) ?? 0)),
+    meta: buildPageMeta(page, limit, total),
+  };
 }
 
 async function findCustomer(id: string): Promise<UserDocument> {
@@ -79,14 +92,17 @@ export async function getAdminCustomer(
   const user = await findCustomer(id);
 
   const orders = await OrderModel.find({ userId: user._id }).sort({ createdAt: -1 }).exec();
-  const counts = await OrderItemModel.aggregate<{ _id: Types.ObjectId; count: number }>([
-    { $match: { orderId: { $in: orders.map((order) => order._id) } } },
-    { $group: { _id: '$orderId', count: { $sum: '$qty' } } },
-  ]).exec();
+  const counts =
+    orders.length > 0
+      ? await OrderItemModel.aggregate<{ _id: Types.ObjectId; count: number }>([
+          { $match: { orderId: { $in: orders.map((order) => order._id) } } },
+          { $group: { _id: '$orderId', count: { $sum: '$qty' } } },
+        ]).exec()
+      : [];
   const countByOrder = new Map(counts.map((entry) => [String(entry._id), entry.count]));
 
   return {
-    customer: toAdminCustomerDto(user),
+    customer: toAdminCustomerDto(user, orders.length),
     orders: orders.map((order) =>
       toOrderListItemDto(order, countByOrder.get(String(order._id)) ?? 0),
     ),

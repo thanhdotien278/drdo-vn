@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ApiRequestError } from '../../api/client';
 import { fetchAdminSettings, updateAdminSettings, type ShopSettings } from '../../api/settings';
 import { StateBlock } from '../../components/StateBlock';
+import { Button, Input } from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 
 export function AdminSettingsPage() {
@@ -32,15 +33,25 @@ export function AdminSettingsPage() {
     setFeedback(null);
     setSaving(true);
     try {
-      const feeNum = Number(defaultFee);
+      const feeTrimmed = defaultFee.trim();
+      const feeNum = Number(feeTrimmed);
       const thresholdTrimmed = freeThreshold.trim();
       const thresholdNum = thresholdTrimmed === '' ? null : Number(thresholdTrimmed);
-      if (!Number.isFinite(feeNum) || feeNum < 0) {
-        setFeedback({ kind: 'error', text: 'Phí vận chuyển mặc định phải là số không âm.' });
+      if (feeTrimmed === '' || !Number.isFinite(feeNum) || !Number.isInteger(feeNum) || feeNum < 0 || feeNum > 5_000_000) {
+        setFeedback({
+          kind: 'error',
+          text: 'Phí vận chuyển mặc định phải là số nguyên từ 0 đến 5.000.000 đ.',
+        });
         return;
       }
-      if (thresholdNum !== null && (!Number.isFinite(thresholdNum) || thresholdNum < 0)) {
-        setFeedback({ kind: 'error', text: 'Ngưỡng miễn phí vận chuyển phải là số không âm.' });
+      if (
+        thresholdNum !== null &&
+        (!Number.isFinite(thresholdNum) || !Number.isInteger(thresholdNum) || thresholdNum < 0 || thresholdNum > 100_000_000)
+      ) {
+        setFeedback({
+          kind: 'error',
+          text: 'Ngưỡng miễn phí vận chuyển phải là số nguyên từ 0 đến 100.000.000 đ.',
+        });
         return;
       }
 
@@ -78,7 +89,7 @@ export function AdminSettingsPage() {
 
   if (settings.status === 'loading') {
     return (
-      <div className="page">
+      <div className="py-4">
         <StateBlock title="Đang tải cài đặt…" />
       </div>
     );
@@ -86,7 +97,7 @@ export function AdminSettingsPage() {
 
   if (settings.status === 'error' || !settings.data) {
     return (
-      <div className="page">
+      <div className="py-4">
         <StateBlock
           title="Không tải được cài đặt cửa hàng"
           description={settings.error?.message}
@@ -98,88 +109,95 @@ export function AdminSettingsPage() {
   }
 
   return (
-    <div className="page">
-      <h1>Cài đặt cửa hàng</h1>
-      <p className="muted">
-        Cấu hình tài khoản nhận chuyển khoản VietQR động và chính sách phí vận chuyển mặc định.
-      </p>
+    <div className="flex flex-col gap-5">
+      <div>
+        <h1 className="font-display text-2xl font-semibold text-forest-deep m-0 mb-1">
+          Cài đặt cửa hàng
+        </h1>
+        <p className="text-sm text-text-muted m-0">
+          Cấu hình tài khoản nhận chuyển khoản VietQR động và chính sách phí vận chuyển mặc định.
+        </p>
+      </div>
 
-      <form className="checkout-panel admin-form" onSubmit={handleSubmit}>
-        <section>
-          <h2>Thông tin VietQR (Chuyển khoản ngân hàng)</h2>
-          <div className="form-field">
-            <label htmlFor="setting-bank-code">Mã ngân hàng / BIN (vd: VCB, TCB, 970436)</label>
-            <input
-              id="setting-bank-code"
-              type="text"
-              maxLength={32}
-              value={bankCode}
-              onChange={(event) => setBankCode(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="setting-account-number">Số tài khoản</label>
-            <input
-              id="setting-account-number"
-              type="text"
-              maxLength={40}
-              value={accountNumber}
-              onChange={(event) => setAccountNumber(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="setting-account-name">Tên chủ tài khoản</label>
-            <input
-              id="setting-account-name"
-              type="text"
-              maxLength={120}
-              value={accountName}
-              onChange={(event) => setAccountName(event.target.value)}
-            />
-          </div>
+      <form
+        className="flex flex-col gap-6 rounded-[14px] border border-border bg-surface p-6 shadow-xs max-w-2xl"
+        onSubmit={handleSubmit}
+      >
+        <section className="flex flex-col gap-4">
+          <h2 className="font-display text-lg font-semibold text-forest-deep m-0">
+            Thông tin VietQR (Chuyển khoản ngân hàng)
+          </h2>
+          <Input
+            id="setting-bank-code"
+            label="Mã ngân hàng / BIN (vd: VCB, TCB, 970436)"
+            type="text"
+            maxLength={32}
+            value={bankCode}
+            onChange={(event) => setBankCode(event.target.value)}
+          />
+          <Input
+            id="setting-account-number"
+            label="Số tài khoản"
+            type="text"
+            maxLength={40}
+            value={accountNumber}
+            onChange={(event) => setAccountNumber(event.target.value)}
+          />
+          <Input
+            id="setting-account-name"
+            label="Tên chủ tài khoản"
+            type="text"
+            maxLength={120}
+            value={accountName}
+            onChange={(event) => setAccountName(event.target.value)}
+          />
         </section>
 
-        <section>
-          <h2>Vận chuyển</h2>
-          <div className="form-field">
-            <label htmlFor="setting-default-fee">Phí vận chuyển mặc định (VND)</label>
-            <input
-              id="setting-default-fee"
-              type="number"
-              min={0}
-              step={1000}
-              required
-              value={defaultFee}
-              onChange={(event) => setDefaultFee(event.target.value)}
-            />
-          </div>
-          <div className="form-field">
-            <label htmlFor="setting-free-threshold">
-              Ngưỡng miễn phí vận chuyển chung (VND — để trống nếu không áp dụng)
-            </label>
-            <input
-              id="setting-free-threshold"
-              type="number"
-              min={0}
-              step={1000}
-              value={freeThreshold}
-              onChange={(event) => setFreeThreshold(event.target.value)}
-            />
-          </div>
+        <hr className="border-border" />
+
+        <section className="flex flex-col gap-4">
+          <h2 className="font-display text-lg font-semibold text-forest-deep m-0">
+            Vận chuyển
+          </h2>
+          <Input
+            id="setting-default-fee"
+            label="Phí vận chuyển mặc định (VND)"
+            type="number"
+            min={0}
+            step={1000}
+            required
+            value={defaultFee}
+            onChange={(event) => setDefaultFee(event.target.value)}
+          />
+          <Input
+            id="setting-free-threshold"
+            label="Ngưỡng miễn phí vận chuyển chung (VND — để trống nếu không áp dụng)"
+            type="number"
+            min={0}
+            step={1000}
+            value={freeThreshold}
+            onChange={(event) => setFreeThreshold(event.target.value)}
+          />
         </section>
 
         {feedback ? (
           <p
-            className={feedback.kind === 'error' ? 'error-text' : 'success-text'}
+            className={
+              feedback.kind === 'error'
+                ? 'text-sm font-medium text-danger m-0'
+                : 'rounded-[8px] border border-forest/30 bg-sage-50 px-3.5 py-2.5 text-sm font-medium text-forest-dark m-0'
+            }
             role={feedback.kind === 'error' ? 'alert' : 'status'}
           >
             {feedback.text}
           </p>
         ) : null}
 
-        <button className="button button--primary" type="submit" disabled={saving}>
-          {saving ? 'Đang lưu…' : 'Lưu cấu hình'}
-        </button>
+        <div className="flex justify-start">
+          <Button type="submit" disabled={saving}>
+            {saving ? 'Đang lưu…' : 'Lưu cấu hình'}
+          </Button>
+        </div>
       </form>
     </div>
   );
