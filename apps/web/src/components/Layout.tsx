@@ -323,6 +323,9 @@ export function Layout() {
             <NavLink to="/products" className={navLinkClass}>
               Sản phẩm
             </NavLink>
+            <NavLink to="/orders/lookup" className={navLinkClass}>
+              Tra cứu đơn hàng
+            </NavLink>
             <Link
               to="/#commitment"
               className="text-sm font-medium text-forest-deep hover:text-forest transition-colors py-1 border-b-2 border-transparent"
@@ -364,6 +367,15 @@ export function Layout() {
             >
               Sản phẩm
             </NavLink>
+            <NavLink
+              to="/orders/lookup"
+              onClick={() => setMobileNavOpen(false)}
+              className={({ isActive }) =>
+                `rounded-[8px] px-3 py-2 text-sm font-medium ${isActive ? 'bg-sage-50 text-forest-dark' : 'text-forest-deep hover:bg-sand/50'}`
+              }
+            >
+              Tra cứu đơn hàng
+            </NavLink>
             <Link
               to="/#commitment"
               onClick={() => setMobileNavOpen(false)}
@@ -404,6 +416,7 @@ export function Layout() {
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted m-0 mb-1">
               Hỗ trợ khách hàng
             </p>
+            <Link className="text-forest-deep hover:text-forest" to="/orders/lookup">Tra cứu đơn hàng</Link>
             <Link className="text-forest-deep hover:text-forest" to="/products">Hướng dẫn mua hàng</Link>
             <Link className="text-forest-deep hover:text-forest" to="/products">Chính sách đổi trả</Link>
             <Link className="text-forest-deep hover:text-forest" to="/products">Câu hỏi thường gặp</Link>

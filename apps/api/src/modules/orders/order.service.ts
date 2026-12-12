@@ -19,7 +19,7 @@ import { parseInput } from '../../utils/validate.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { createAddress } from '../addresses/address.service.js';
 import { loadCartItems } from '../cart/cart.service.js';
-import { releaseStock, reserveStock } from './inventory.js';
+import { releaseOrderReservation, releaseStock, reserveStock } from './inventory.js';
 import {
   toOrderDetailDto,
   toOrderListItemDto,
@@ -39,7 +39,11 @@ import {
   shippingFeeForTier,
   validateRedemption,
 } from '../loyalty/loyalty.service.js';
-import { resolveCoupon, type ResolvedCoupon } from '../promotions/promotion.service.js';
+import {
+  releaseCouponRedemption,
+  resolveCoupon,
+  type ResolvedCoupon,
+} from '../promotions/promotion.service.js';
 import { getShopSettings, type ShopSettingsDto } from '../settings/settings.service.js';
 import type { MembershipTierDocument } from '../../models/MembershipTier.js';
 
@@ -89,6 +93,21 @@ const previewSchema = z.object({
 });
 
 const orderListQuerySchema = paginationQuerySchema;
+
+const orderLookupSchema = z.object({
+  orderNo: z.string().trim().min(1, 'Vui lòng nhập mã đơn hàng').max(40, 'Mã đơn hàng không hợp lệ'),
+  shippingPhone: z
+    .string()
+    .trim()
+    .min(8, 'Số điện thoại không hợp lệ')
+    .max(20, 'Số điện thoại không hợp lệ'),
+});
+
+const cancelReasonSchema = z.object({
+  reason: z.string().trim().max(500, 'Lý do hủy tối đa 500 ký tự').optional().default(''),
+});
+
+const lookupCancelSchema = orderLookupSchema.merge(cancelReasonSchema);
 
 interface ShippingSnapshot {
   fullName: string;
@@ -646,15 +665,104 @@ export async function listOrders(
   };
 }
 
+async function loadOrderDetailDto(order: OrderDocument): Promise<OrderDetailDto> {
+  const [items, events] = await Promise.all([
+    OrderItemModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
+    OrderStatusEventModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
+  ]);
+  return toOrderDetailDto(order, items, events);
+}
+
+async function findOrderByLookup(orderNoInput: string, shippingPhoneInput: string): Promise<OrderDocument> {
+  const orderNo = orderNoInput.trim().toUpperCase();
+  const shippingPhone = shippingPhoneInput.trim();
+  const order = await OrderModel.findOne({ orderNo, shippingPhone }).exec();
+  if (!order) {
+    // Generic 404 prevents enumerating whether an orderNo exists (FR-06.6).
+    throw ApiError.notFound('Không tìm thấy đơn hàng khớp với thông tin đã nhập');
+  }
+  return order;
+}
+
+async function performSelfCancel(
+  order: OrderDocument,
+  reason: string,
+  actor: { userId: string; email: string } | null,
+): Promise<OrderDetailDto> {
+  if (order.orderStatus !== 'pending') {
+    throw ApiError.badRequest('Chỉ có thể tự hủy đơn hàng khi đơn đang ở trạng thái chờ xác nhận');
+  }
+
+  const moved = await OrderModel.updateOne(
+    { _id: order._id, orderStatus: 'pending' },
+    { $set: { orderStatus: 'cancelled' } },
+  ).exec();
+  if (moved.modifiedCount !== 1) {
+    throw ApiError.badRequest('Chỉ có thể tự hủy đơn hàng khi đơn đang ở trạng thái chờ xác nhận');
+  }
+
+  await releaseOrderReservation(order._id);
+  await releaseCouponRedemption(order._id);
+  // TODO(Story 5.4): refund redeemed loyalty points when pre-shipment order is cancelled.
+  // TODO(Story 4.4): dispatch async Telegram alert for customer self-cancellation.
+
+  await OrderStatusEventModel.create({
+    orderId: order._id,
+    fromStatus: 'pending',
+    toStatus: 'cancelled',
+    changedBy: actor ? actor.userId : null,
+    reason,
+  });
+
+  await recordAudit({
+    actor: actor
+      ? { userId: actor.userId, role: 'customer', label: actor.email }
+      : { userId: null, role: 'guest', label: order.shippingPhone },
+    action: 'order.status_change',
+    entityType: 'order',
+    entityId: order._id,
+    previousValue: { orderStatus: 'pending' },
+    nextValue: { orderStatus: 'cancelled' },
+    note: reason,
+  });
+
+  const updatedOrder = await OrderModel.findById(order._id).exec();
+  return loadOrderDetailDto(updatedOrder ?? order);
+}
+
 /** Story 3.5 — order detail scoped to the owning customer (FR-06.8). */
 export async function getOrderDetail(userId: string, orderNo: string): Promise<OrderDetailDto> {
   const order = await OrderModel.findOne({ orderNo: orderNo.toUpperCase(), userId }).exec();
   if (!order) {
     throw ApiError.notFound('Không tìm thấy đơn hàng');
   }
-  const [items, events] = await Promise.all([
-    OrderItemModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
-    OrderStatusEventModel.find({ orderId: order._id }).sort({ createdAt: 1 }).exec(),
-  ]);
-  return toOrderDetailDto(order, items, events);
+  return loadOrderDetailDto(order);
+}
+
+/** Story 3.5 — public order lookup by exact orderNo + shippingPhone (FR-06.6). */
+export async function lookupPublicOrder(input: unknown): Promise<OrderDetailDto> {
+  const data = parseInput(orderLookupSchema, input);
+  const order = await findOrderByLookup(data.orderNo, data.shippingPhone);
+  return loadOrderDetailDto(order);
+}
+
+/** Story 3.5 — guest self-cancel while pending (FR-07.3). */
+export async function cancelLookupOrder(input: unknown): Promise<OrderDetailDto> {
+  const data = parseInput(lookupCancelSchema, input);
+  const order = await findOrderByLookup(data.orderNo, data.shippingPhone);
+  return performSelfCancel(order, data.reason, null);
+}
+
+/** Story 3.5 — customer self-cancel own order while pending (FR-07.3). */
+export async function cancelCustomerOrder(
+  user: UserDto,
+  orderNo: string,
+  input: unknown,
+): Promise<OrderDetailDto> {
+  const data = parseInput(cancelReasonSchema, input ?? {});
+  const order = await OrderModel.findOne({ orderNo: orderNo.trim().toUpperCase(), userId: user.id }).exec();
+  if (!order) {
+    throw ApiError.notFound('Không tìm thấy đơn hàng');
+  }
+  return performSelfCancel(order, data.reason, { userId: user.id, email: user.email });
 }

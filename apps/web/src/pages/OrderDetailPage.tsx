@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { fetchOrder } from '../api/orders';
+import { cancelOrder, fetchOrder } from '../api/orders';
 import { ApiRequestError } from '../api/client';
 import { StateBlock } from '../components/StateBlock';
 import { VietQrPaymentBox } from '../components/VietQrPaymentBox';
-import { useToast } from '../components/ui';
+import { Button, Dialog, useToast } from '../components/ui';
 import { useAsync } from '../hooks/useAsync';
 import type { OrderDetail } from '../types/commerce';
 import { copyText } from '../utils/clipboard';
@@ -20,6 +21,10 @@ export function OrderDetailPage() {
   const location = useLocation();
   const { showToast } = useToast();
   const order = useAsync<OrderDetail>(async () => (await fetchOrder(orderNo)).data, [orderNo]);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   // Set by checkout when the opt-in "save this address" write failed.
   const addressSaveFailed =
     (location.state as { addressSaveFailed?: boolean } | null)?.addressSaveFailed === true;
@@ -42,6 +47,28 @@ export function OrderDetailPage() {
 
   const data = order.data;
   const { shipping, totals } = data;
+  const canSelfCancel = data.orderStatus === 'pending';
+
+  async function handleConfirmCancel() {
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await cancelOrder(data.orderNo, cancelReason.trim() || undefined);
+      setCancelOpen(false);
+      setCancelReason('');
+      showToast('Đã hủy đơn hàng', 'success');
+      order.reload();
+    } catch (err) {
+      const msg =
+        err instanceof ApiRequestError
+          ? err.message
+          : 'Không thể hủy đơn hàng. Vui lòng thử lại.';
+      setCancelError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   return (
     <div className="order-detail">
@@ -63,6 +90,18 @@ export function OrderDetailPage() {
           <span className={`status status--pay-${data.paymentStatus}`}>
             {PAYMENT_STATUS_LABELS[data.paymentStatus]}
           </span>
+          {canSelfCancel ? (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setCancelError('');
+                setCancelOpen(true);
+              }}
+            >
+              Hủy đơn hàng
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -119,7 +158,7 @@ export function OrderDetailPage() {
               ) : null}
               <div className="summary-row">
                 <dt>Phí vận chuyển</dt>
-                <dd>{formatVnd(totals.shippingFee)}</dd>
+                <dd>{totals.shippingFee === 0 ? 'Miễn phí' : formatVnd(totals.shippingFee)}</dd>
               </div>
               <div className="summary-row summary-row--total">
                 <dt>Tổng cộng</dt>
@@ -210,6 +249,45 @@ export function OrderDetailPage() {
           ) : null}
         </aside>
       </div>
+
+      <Dialog
+        open={cancelOpen}
+        onClose={() => {
+          if (!cancelling) setCancelOpen(false);
+        }}
+        title={`Hủy đơn hàng ${data.orderNo}`}
+        description="Đơn hàng đang chờ xác nhận sẽ được hủy ngay và hoàn lại tồn kho sản phẩm."
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setCancelOpen(false)} disabled={cancelling}>
+              Quay lại
+            </Button>
+            <Button variant="danger" onClick={handleConfirmCancel} disabled={cancelling}>
+              {cancelling ? 'Đang hủy…' : 'Xác nhận hủy đơn'}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="customer-cancel-reason" className="text-sm font-medium text-forest-deep">
+            Lý do hủy đơn (tùy chọn)
+          </label>
+          <textarea
+            id="customer-cancel-reason"
+            rows={3}
+            maxLength={500}
+            value={cancelReason}
+            onChange={(e) => setCancelReason(e.target.value)}
+            placeholder="Ví dụ: Đổi địa chỉ nhận hàng, đặt nhầm sản phẩm…"
+            className="w-full rounded-[8px] border border-border-strong bg-surface px-3.5 py-2.5 text-sm text-forest-deep placeholder:text-text-muted/75 focus:border-forest focus-visible:outline-3 focus-visible:outline-forest focus-visible:outline-offset-2"
+          />
+        </div>
+        {cancelError ? (
+          <p className="error-text" role="alert">
+            {cancelError}
+          </p>
+        ) : null}
+      </Dialog>
     </div>
   );
 }

@@ -1,10 +1,18 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { getAuthUser, optionalAuth, requireAuth } from '../../middleware/requireAuth.js';
-import { orderCreateRateLimiter } from '../../middleware/rateLimit.js';
+import { orderCreateRateLimiter, orderLookupRateLimiter } from '../../middleware/rateLimit.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { ApiError } from '../../utils/apiError.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { checkout, getOrderDetail, listOrders, previewOrder } from './order.service.js';
+import {
+  cancelCustomerOrder,
+  cancelLookupOrder,
+  checkout,
+  getOrderDetail,
+  listOrders,
+  lookupPublicOrder,
+  previewOrder,
+} from './order.service.js';
 
 /**
  * Stories 3.3–3.5 — Guest & Customer checkout/preview and Customer order APIs.
@@ -41,6 +49,22 @@ orderRouter.post(
   }),
 );
 
+orderRouter.post(
+  '/orders/lookup',
+  orderLookupRateLimiter,
+  asyncHandler(async (req, res) => {
+    res.json({ data: await lookupPublicOrder(req.body) });
+  }),
+);
+
+orderRouter.post(
+  '/orders/lookup/cancel',
+  orderLookupRateLimiter,
+  asyncHandler(async (req, res) => {
+    res.json({ data: await cancelLookupOrder(req.body) });
+  }),
+);
+
 orderRouter.get(
   '/orders',
   requireAuth,
@@ -48,6 +72,17 @@ orderRouter.get(
   asyncHandler(async (req, res) => {
     const { items, meta } = await listOrders(getAuthUser(req).id, req.query);
     res.json({ data: items, meta });
+  }),
+);
+
+orderRouter.post(
+  '/orders/:orderNo/cancel',
+  requireAuth,
+  requireRole('customer'),
+  asyncHandler(async (req, res) => {
+    res.json({
+      data: await cancelCustomerOrder(getAuthUser(req), req.params.orderNo, req.body),
+    });
   }),
 );
 
