@@ -13,9 +13,14 @@
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "seed": "npm run seed -w @drdo/api"
+    "seed": "npm run seed -w @drdo/api",
+    "smoke": "npm run smoke -w @drdo/api",
+    "test:e2e": "playwright test"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

@@ -9,3 +9,5 @@ apps/api/uploads/
 _bmad/
 _bmad-output/
 verify-evidence/
+playwright-report/
+test-results/

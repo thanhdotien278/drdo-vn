@@ -44,5 +44,16 @@ jobs:
           MONGODB_URI: mongodb://127.0.0.1:27017/drdo_ci
         run: npm run test
 
+      - name: Seed (idempotent x2) & Smoke
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/drdo_ci
+          MONGODB_SMOKE_URI: mongodb://127.0.0.1:27017/drdo_ci_smoke
+        run: npm run seed && npm run seed && npm run smoke
+
+      - name: Install Playwright Chromium & Run E2E
+        env:
+          MONGODB_E2E_URI: mongodb://127.0.0.1:27017/drdo_ci_e2e
+        run: npx playwright install --with-deps chromium && npm run test:e2e
+
       - name: Build
         run: npm run build
