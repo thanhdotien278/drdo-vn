@@ -1,140 +1,95 @@
-# DrDo.vn — Storefront catalog
+# DrDo.vn — Vietnamese Skincare E-Commerce
 
-Website bán sản phẩm chăm sóc da thiên nhiên (hiện có: catalog công khai, đăng ký/đăng nhập với RBAC backend, giỏ hàng + sổ địa chỉ + checkout/đơn hàng cho khách — Epic 3).
+[![CI](https://github.com/thanhdotien278/drdo-vn/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhdotien278/drdo-vn/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-- `apps/api` — Node.js + Express + TypeScript + MongoDB (Mongoose), JWT Bearer auth
-- `apps/web` — React + Vite + TypeScript (React Router, plain CSS)
+DrDo.vn is a Vietnamese skincare & beauty e-commerce monorepo (`apps/api` + `apps/web`) featuring a public storefront, customer & guest commerce workflows, manual payment reconciliation (COD & bank transfer), and an Admin/Employee operations dashboard.
 
-Checkout không đánh dấu đơn là đã thanh toán; thanh toán là thủ công (Epic 4).
+Authoritative product and technical specifications live in [`docs/`](docs/source-contract.md).
 
-Tài liệu nguồn (source of truth) nằm trong `docs/` — xem `docs/source-contract.md` để biết thứ tự đọc và các ràng buộc MVP.
+---
 
-## Cấu trúc
+## Architecture
 
-```
+```text
 apps/
-  api/        Backend Express + Mongoose (port 4005)
-  web/        Frontend React + Vite (port 5173, proxy /api → :4005)
-design-system/drdo-vn/MASTER.md   Design tokens & visual spec của giao diện
+  api/   Express + TypeScript + MongoDB (Mongoose) + Zod REST API (port 4005)
+  web/   React 18 + Vite + TypeScript + React Router 6 SPA (port 5173, proxies /api & /uploads)
+docs/    Release 1 PRD, requirements, epics, ERD, API contract, and QA checklist
 ```
 
-## Yêu cầu
+### Key Capabilities (Current Mainline + Wave 0)
 
-- **Node.js >= 20** (kiểm tra: `node -v`)
-- **MongoDB** đang chạy — một trong các cách sau:
-  - MongoDB Community Server cài trực tiếp: https://www.mongodb.com/try/download/community
-  - Docker: `docker run -d --name drdo-mongo -p 27017:27017 mongo:7`
-  - MongoDB Atlas (URI cloud, sửa `MONGODB_URI` trong `apps/api/.env`)
+- **Auth & Security:** Short-lived Access JWT (in-memory on web) + `HttpOnly` Refresh Token rotation with reuse detection, email Forgot/Reset Password, `helmet`, `express-rate-limit`, and backend-enforced exact RBAC (`customer`, `employee`, `admin`).
+- **Storefront & Commerce:** Catalog browsing, search/filter/sort, persistent & guest cart (`localStorage` merge on login), customer address book (without postal code), checkout with immutable snapshots, order history/timeline, wishlist, moderated reviews, scheduled banners, loyalty ledger & 4 membership tiers, and promotions/coupons.
+- **Operations & Media:** Admin dashboard, `/admin/settings` (VietQR bank info & default shipping fee / free-shipping threshold), staff & customer management, audit logs, and local `/uploads` storage with automatic `.webp` compression (`sharp`).
+- **Brand Identity:** `Botanical Editorial`.
 
-## Cài đặt & chạy
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js >= 20**
+- **MongoDB** (local `mongod` on `127.0.0.1:27017` or `docker run -d --name drdo-mongo -p 27017:27017 mongo:7`)
+
+### Install & Run
 
 ```bash
-# 1. Cài dependencies (npm workspaces, chạy ở thư mục gốc)
 npm install
-
-# 2. Tạo file môi trường cho API
 cp apps/api/.env.example apps/api/.env
-#    Mặc định: PORT=4005, MONGODB_URI=mongodb://127.0.0.1:27017/drdo,
-#    CORS_ORIGIN=http://localhost:5173, JWT_SECRET=<dev fallback>, JWT_EXPIRES_IN=7d
-#    → chỉnh nếu cần; môi trường thật BẮT BUỘC đặt JWT_SECRET riêng.
-
-# 3. Seed dữ liệu mẫu (danh mục, thương hiệu, 16 sản phẩm + ảnh placeholder)
 npm run seed
-
-# 4. Chạy API (terminal 1)
-npm run dev:api     # http://localhost:4005 — health: http://localhost:4005/health
-
-# 5. Chạy web (terminal 2)
-npm run dev:web     # http://localhost:5173
+npm run dev
 ```
 
-Mở **http://localhost:5173** — frontend tự proxy `/api` và `/uploads` sang `localhost:4005`, không cần cấu hình thêm. Nếu chạy API ở host/port khác, tạo `apps/web/.env` với `VITE_API_BASE_URL=http://<host>:<port>/api`.
+- Web: `http://localhost:5173`
+- API: `http://localhost:4005` (`GET /health`)
 
-> Chạy cả hai cùng lúc: `npm run dev` (chạy `dev` của mọi workspace song song).
+### Scripts
 
-## Lệnh khác
-
-| Lệnh | Mô tả |
+| Command | Description |
 | --- | --- |
-| `npm run lint` | ESLint tất cả workspace |
-| `npm run typecheck` | `tsc --noEmit` tất cả workspace |
-| `npm run build` | Build API (tsc) + web (vite build → `apps/web/dist`) |
-| `npm run seed` | Seed lại dữ liệu mẫu vào MongoDB (users → catalog → orders; `npm run seed -- users` chạy từng phần) |
-| `npm test` | Test tất cả workspace; API integration test cần MongoDB đang chạy (mặc định DB `drdo_vn_test`, override bằng `MONGODB_TEST_URI`) |
+| `npm run dev` | Run `@drdo/api` and `@drdo/web` concurrently |
+| `npm run typecheck` | Run `tsc --noEmit` across all workspaces |
+| `npm run lint` | Run ESLint across all workspaces |
+| `npm run test` | Run API & web test suites (API integration tests require MongoDB) |
+| `npm run build` | Build `@drdo/api` and `@drdo/web` for production |
+| `npm run seed` | Seed sample Vietnamese skincare catalog, orders, and dev accounts |
 
-## Tài khoản dev (chỉ cho local)
+---
 
-Seed tạo sẵn các tài khoản sau — chỉ dùng cho môi trường dev, không phải secret thật:
+## Environment Variables (`apps/api/.env`)
 
-| Email | Mật khẩu | Vai trò | Trạng thái |
+| Variable | Default | Description |
+| --- | --- | --- |
+| `NODE_ENV` | `development` | Runtime environment (`development`, `test`, `production`) |
+| `PORT` | `4005` | API server port |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/drdo` | MongoDB connection string |
+| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed origins (`credentials: true`) |
+| `JWT_SECRET` | `drdo-dev-secret-change-me` | Signing secret for Access JWT (**must override in production**) |
+| `JWT_EXPIRES_IN` | `15m` | Access JWT expiration |
+| `REFRESH_TOKEN_TTL_DAYS` | `30` | Refresh session TTL in days |
+| `PASSWORD_RESET_TTL_MINUTES` | `20` | Password reset token TTL in minutes |
+| `COOKIE_SECURE` | `false` | Set `true` behind HTTPS in production |
+| `APP_URL` | `http://localhost:5173` | Frontend base URL used in password reset links |
+| `RESEND_API_KEY` | *(empty)* | Resend API key for email delivery (required in production) |
+| `MAIL_FROM` | `DrDo.vn <no-reply@drdo.vn>` | Sender address for outbound emails |
+
+---
+
+## Local Dev Seed Accounts (Non-Production Only)
+
+| Email | Password | Role | Status |
 | --- | --- | --- | --- |
-| `admin@drdo.vn` | `Admin123!` | admin | active |
-| `employee@drdo.vn` | `Employee123!` | employee | active |
-| `customer@drdo.vn` | `Customer123!` | customer | active |
-| `blocked@drdo.vn` | `Blocked123!` | customer | blocked (để kiểm tra FR-01.4) |
+| `admin@drdo.vn` | `Admin123!` | `admin` | `active` |
+| `employee@drdo.vn` | `Employee123!` | `employee` | `active` |
+| `customer@drdo.vn` | `Customer123!` | `customer` | `active` |
+| `blocked@drdo.vn` | `Blocked123!` | `customer` | `blocked` |
 
-## Troubleshooting
+---
 
-- **`MongooseServerSelectionError` / connect ECONNREFUSED 27017** — MongoDB chưa chạy. Khởi động mongod/docker container, hoặc sửa `MONGODB_URI` trong `apps/api/.env` trỏ đúng instance.
-- **Trang chủ/ danh sách trống** — chưa seed: chạy `npm run seed` rồi reload.
-- **`EADDRINUSE: 4005` hoặc `5173`** — đổi `PORT` trong `apps/api/.env` (và `VITE_API_BASE_URL`/proxy tương ứng), hoặc `vite --port` khác.
-- **API lỗi CORS** — kiểm tra `CORS_ORIGIN` trong `apps/api/.env` trùng origin của web (mặc định `http://localhost:5173`). Dev thường không cần vì đi qua Vite proxy.
+## Documentation & Community
 
-## API công khai
-
-| Endpoint | Mô tả |
-| --- | --- |
-| `GET /health` | Health check |
-| `GET /api/categories` | Danh mục đang hoạt động |
-| `GET /api/brands` | Thương hiệu đang hoạt động |
-| `GET /api/products` | Danh sách sản phẩm: `page`, `limit`, `q`, `category`, `brand`, `minPrice`, `maxPrice`, `availability`, `sort` (`newest`/`price_asc`/`price_desc`/`popular`) |
-| `GET /api/products/featured` | Bán chạy / mới / đang giảm giá |
-| `GET /api/products/:slug` | Chi tiết sản phẩm |
-| `GET /api/products/:slug/related` | Sản phẩm liên quan |
-
-Sản phẩm `isActive: false` hoặc `isDeleted: true` không xuất hiện ở bất kỳ API công khai nào.
-
-## API xác thực & phân quyền
-
-| Endpoint | Quyền | Mô tả |
-| --- | --- | --- |
-| `POST /api/auth/register` | public | Đăng ký — luôn tạo tài khoản `customer` |
-| `POST /api/auth/login` | public | Đăng nhập cho customer/employee/admin; tài khoản `blocked`/`inactive` bị từ chối |
-| `GET /api/auth/me` | đã đăng nhập | Hồ sơ hiện tại (không bao giờ trả `passwordHash`) |
-| `POST /api/auth/logout` | đã đăng nhập | Xác nhận phiên (JWT stateless — client tự xóa token) |
-
-## API khách hàng (Epic 3)
-
-| Endpoint | Quyền | Mô tả |
-| --- | --- | --- |
-| `GET /api/cart` | customer | Giỏ hàng hiện tại (tạo lười, một giỏ/khách) |
-| `POST /api/cart/items` | customer | Thêm/gộp sản phẩm `{ productId, qty }` |
-| `PATCH /api/cart/items/:id` | customer | Cập nhật số lượng `{ qty }` |
-| `DELETE /api/cart/items/:id` | customer | Xoá sản phẩm khỏi giỏ |
-| `GET /api/addresses` | customer | Sổ địa chỉ của khách |
-| `POST /api/addresses` | customer | Thêm địa chỉ (không có mã bưu điện) |
-| `PATCH /api/addresses/:id` | customer | Sửa địa chỉ của mình |
-| `DELETE /api/addresses/:id` | customer | Xoá địa chỉ của mình |
-| `PATCH /api/addresses/:id/default` | customer | Đặt địa chỉ mặc định (tối đa một) |
-| `POST /api/orders` | customer | Tạo đơn từ giỏ: `{ paymentMethod, addressId? | shipping?, contactEmail?, notesCustomer? }` — đơn luôn `pending`/`unpaid` |
-| `POST /api/orders/preview` | customer | Tổng tiền tính server-side trước khi đặt |
-| `GET /api/orders` | customer | Đơn của mình, mới nhất trước |
-| `GET /api/orders/:orderNo` | customer | Chi tiết đơn của mình (items, totals, snapshot giao hàng, timeline) |
-
-Checkout giữ chỗ tồn kho (`stockReserved`) mà không trừ `stockOnHand`; huỷ trước giao hàng giải phóng chỗ giữ (Epic 4 xử lý trừ kho khi giao). Giá/tổng tiền luôn tính phía server.
-
-Auth dùng JWT Bearer (`Authorization: Bearer <token>`). Quy ước lỗi: chưa đăng nhập → `401`; đã đăng nhập nhưng thiếu quyền → `403`. Role là chính xác — `admin` không tự động có quyền `employee` (xem `docs/api-spec.md`).
-
-## Trang web
-
-- `/` — trang chủ: hero, sản phẩm nổi bật, thành phần thiên nhiên, bộ sưu tập bán chạy, testimonial, cam kết bền vững
-- `/products` — danh sách có tìm kiếm, lọc (danh mục, thương hiệu, khoảng giá, tình trạng kho), sắp xếp, phân trang (state lưu trên URL); mobile dùng nút `Bộ lọc`
-- `/products/:slug` — chi tiết: ảnh, giá VND, khuyến mãi, tồn kho, thành phần, công dụng, hướng dẫn dùng, sản phẩm liên quan
-- `/login`, `/register` — đăng nhập / đăng ký khách hàng (JWT lưu localStorage, tải lại phiên qua `/api/auth/me`)
-- `/cart` — giỏ hàng (customer): thêm/sửa/xoá, cảnh báo hết hàng, tổng tạm tính
-- `/checkout` — chọn địa chỉ đã lưu hoặc nhập mới + `cod`/`bank_transfer`/`momo_manual`; tổng tiền server-side
-- `/addresses` — sổ địa chỉ: list/thêm/sửa/xoá/đặt mặc định
-- `/orders`, `/orders/:orderNo` — đơn của khách, chi tiết gồm items/totals/snapshot/timeline
-- `/account`, `/wishlist` — seam các epic sau, đã gắn guard UX: chưa đăng nhập → chuyển `/login?from=…`; sai role → màn hình 403
-
-Giao diện theo design system trong `design-system/drdo-vn/MASTER.md` (forest green + ivory, Playfair Display + Inter). Ảnh minh họa trong `apps/web/public/images/` là ảnh tạo — thay bằng ảnh sản phẩm DRDO thật khi có.
+- [Release 1 PRD](docs/prd.md) · [Requirements](docs/requirements.md) · [Epics & Waves](docs/epics.md) · [API Spec](docs/api-spec.md) · [ERD](docs/erd.md)
+- [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [License (MIT)](LICENSE)

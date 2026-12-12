@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+title: "DrDo.vn"
+version: 0.1.0
+date-released: 2026-12-12
+license: MIT
+repository-code: "https://github.com/thanhdotien278/drdo-vn"
+authors:
+  - alias: "thanhdotien278"
+keywords:
+  - ecommerce
+  - skincare
+  - typescript
+  - react
+  - express
+  - mongodb

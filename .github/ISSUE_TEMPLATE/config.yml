@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Discussions
+    url: https://github.com/thanhdotien278/drdo-vn/discussions
+    about: Ask questions or discuss ideas before opening an issue.
+  - name: Report a Security Vulnerability
+    url: https://github.com/thanhdotien278/drdo-vn/security/advisories/new
+    about: Please report security issues privately via Security Advisories.

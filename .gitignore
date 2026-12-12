@@ -7,3 +7,5 @@ apps/api/uploads/
 .DS_Store
 .playwright-mcp/
 _bmad/
+_bmad-output/
+verify-evidence/
