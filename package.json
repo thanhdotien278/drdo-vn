@@ -6,7 +6,7 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspaces --if-present",
+    "dev": "trap 'trap - INT TERM; kill 0 2>/dev/null' INT TERM; npm run dev:api & npm run dev:web & wait",
     "dev:api": "npm run dev -w @drdo/api",
     "dev:web": "npm run dev -w @drdo/web",
     "build": "npm run build -w @drdo/api && npm run build -w @drdo/web",
