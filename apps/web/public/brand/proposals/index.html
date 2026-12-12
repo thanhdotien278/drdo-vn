@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DRDO.vn — Duyệt 3 Phương án Logo & Brand Kit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --forest: #2F5D33;
+      --forest-dark: #234D2A;
+      --forest-deep: #17261A;
+      --sage: #718A62;
+      --sage-light: #94A984;
+      --sage-50: #EDF1E4;
+      --ivory: #FAF9F4;
+      --cream: #F7F5EE;
+      --sand: #ECE8DC;
+      --border: #E3DFD2;
+      --muted: #5E6B58;
+      --gold: #D9A428;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--ivory);
+      color: var(--forest-deep);
+      line-height: 1.55;
+      padding: 40px 28px 64px;
+    }
+    .page {
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+    .hero {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 32px;
+    }
+    .eyebrow {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #4B5F40;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-family: "Playfair Display", Georgia, serif;
+      font-size: 36px;
+      font-weight: 600;
+      color: var(--forest-deep);
+      line-height: 1.15;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .palette-pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .swatch i {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      display: inline-block;
+      border: 1px solid rgba(0,0,0,0.08);
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+      margin-bottom: 36px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card__head {
+      padding: 18px 20px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--cream);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .card__num {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #4B5F40;
+    }
+    .card__title {
+      font-family: "Playfair Display", Georgia, serif;
+      font-size: 21px;
+      font-weight: 600;
+      color: var(--forest-deep);
+      margin-top: 2px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--sage-50);
+      color: var(--forest-dark);
+      white-space: nowrap;
+    }
+    .badge--primary {
+      background: var(--forest);
+      color: var(--ivory);
+    }
+
+    .stage {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .box {
+      border-radius: 12px;
+      padding: 18px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .box--light {
+      background: var(--ivory);
+      border: 1px solid var(--border);
+      min-height: 112px;
+    }
+    .box--dark {
+      background: var(--forest-deep);
+      min-height: 112px;
+    }
+    .box__label {
+      position: absolute;
+      top: 7px;
+      left: 10px;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #4A5745;
+    }
+    .box--dark .box__label {
+      color: #DCE5D5;
+    }
+    .logo-img {
+      max-width: 100%;
+      max-height: 76px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+    }
+
+    .row-split {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 12px;
+    }
+    .favicons-box {
+      background: var(--cream);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .favicons-title {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #4A5745;
+    }
+    .favicons-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 12px;
+    }
+    .fav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: #4A5745;
+    }
+    .fav-frame {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px;
+    }
+
+    .sidebar-lockup {
+      border-radius: 12px;
+      min-height: 196px;
+      padding: 20px 14px;
+      background-image: url("../ui-kit/sidebar-silk.webp");
+      background-size: cover;
+      background-position: center;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    .sidebar-lockup__halo {
+      position: absolute;
+      width: 190px;
+      height: 140px;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      pointer-events: none;
+      opacity: 0.9;
+    }
+    .sidebar-lockup__mark {
+      position: relative;
+      height: 82px;
+      width: auto;
+      filter: drop-shadow(0 0 2px rgba(255,255,255,0.85)) drop-shadow(0 0 12px rgba(237,241,228,0.6));
+    }
+    .sidebar-lockup__domain {
+      position: relative;
+      margin-top: 8px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(23, 38, 26, 0.58);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.24em;
+      color: #FAF9F4;
+    }
+    .sidebar-lockup__divider {
+      position: relative;
+      width: 136px;
+      height: auto;
+      margin-top: 4px;
+    }
+
+    .card__desc {
+      padding: 0 20px 18px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .card__desc strong {
+      color: var(--forest-deep);
+    }
+
+    .uikit-section {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px 24px;
+    }
+    .uikit-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 16px;
+    }
+    .uikit-head h2 {
+      font-family: "Playfair Display", Georgia, serif;
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .uikit-head span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .uikit-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .kit-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--cream);
+      display: flex;
+      flex-direction: column;
+    }
+    .kit-thumb {
+      height: 88px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: var(--forest-deep);
+    }
+    .kit-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .kit-thumb--contain img {
+      object-fit: contain;
+      padding: 8px;
+    }
+    .kit-name {
+      padding: 7px 9px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--forest-deep);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    @media (max-width: 1080px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .uikit-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">DrDo.vn — Brand Identity Proposals</p>
+        <h1>3 Phương án Logo &amp; Brand UI Kit</h1>
+        <p class="subtitle">Thiết kế theo bảng màu Forest / Sage / Ivory / Champagne Gold và cấu trúc <code>public/brand/</code> chuẩn hóa.</p>
+      </div>
+      <div class="palette-pills">
+        <span class="swatch"><i style="background:#2F5D33"></i>Forest #2F5D33</span>
+        <span class="swatch"><i style="background:#17261A"></i>Deep #17261A</span>
+        <span class="swatch"><i style="background:#718A62"></i>Sage #718A62</span>
+        <span class="swatch"><i style="background:#FAF9F4"></i>Ivory #FAF9F4</span>
+        <span class="swatch"><i style="background:#D9A428"></i>Gold #D9A428</span>
+      </div>
+    </header>
+
+    <section class="grid-3">
+      <!-- 01 -->
+      <article class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__num">Phương án 01</div>
+            <h2 class="card__title">Botanical Editorial</h2>
+          </div>
+          <span class="badge badge--primary">Gợi ý chính</span>
+        </div>
+        <div class="stage">
+          <div class="box box--light">
+            <span class="box__label">Nền ngà (Header)</span>
+            <img class="logo-img" src="./01-botanical-editorial/logo.png" alt="Logo phương án 01 nền sáng" />
+          </div>
+          <div class="box box--dark">
+            <span class="box__label">Nền tối (Footer / Banner)</span>
+            <img class="logo-img" src="./01-botanical-editorial/logo-dark.png" alt="Logo phương án 01 nền tối" />
+          </div>
+          <div class="row-split">
+            <div class="favicons-box">
+              <span class="favicons-title">Mark &amp; Favicon</span>
+              <div class="favicons-row">
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:56px;height:56px;">
+                    <img src="./01-botanical-editorial/logo-mark.png" alt="" style="width:44px;height:44px;object-fit:contain;" />
+                  </div>
+                  <span>48px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:36px;height:36px;">
+                    <img src="./01-botanical-editorial/logo-mark.png" alt="" style="width:26px;height:26px;object-fit:contain;" />
+                  </div>
+                  <span>24px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:26px;height:26px;">
+                    <img src="./01-botanical-editorial/logo-mark.png" alt="" style="width:16px;height:16px;object-fit:contain;" />
+                  </div>
+                  <span>16px</span>
+                </div>
+              </div>
+            </div>
+            <div class="sidebar-lockup">
+              <img class="sidebar-lockup__halo" src="../ui-kit/logo-halo.svg" alt="" />
+              <img class="sidebar-lockup__mark" src="./01-botanical-editorial/logo-mark.png" alt="" />
+              <span class="sidebar-lockup__domain">DRDO.VN</span>
+              <img class="sidebar-lockup__divider" src="../ui-kit/botanical-divider.svg" alt="" />
+            </div>
+          </div>
+        </div>
+        <p class="card__desc">
+          <strong>Biên tập thảo mộc sang trọng:</strong> Chữ D serif điêu khắc ôm chiếc lá trà, chấm vàng champagne. Kế thừa nhận diện hiện có nhưng sắc nét, cao cấp hơn.
+        </p>
+      </article>
+
+      <!-- 02 -->
+      <article class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__num">Phương án 02</div>
+            <h2 class="card__title">Minimal Apothecary</h2>
+          </div>
+          <span class="badge">Tối giản hiện đại</span>
+        </div>
+        <div class="stage">
+          <div class="box box--light">
+            <span class="box__label">Nền ngà (Header)</span>
+            <img class="logo-img" src="./02-minimal-apothecary/logo.png" alt="Logo phương án 02 nền sáng" />
+          </div>
+          <div class="box box--dark">
+            <span class="box__label">Nền tối (Footer / Banner)</span>
+            <img class="logo-img" src="./02-minimal-apothecary/logo-dark.png" alt="Logo phương án 02 nền tối" />
+          </div>
+          <div class="row-split">
+            <div class="favicons-box">
+              <span class="favicons-title">Mark &amp; Favicon</span>
+              <div class="favicons-row">
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:56px;height:56px;">
+                    <img src="./02-minimal-apothecary/logo-mark.png" alt="" style="width:44px;height:44px;object-fit:contain;" />
+                  </div>
+                  <span>48px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:36px;height:36px;">
+                    <img src="./02-minimal-apothecary/logo-mark.png" alt="" style="width:26px;height:26px;object-fit:contain;" />
+                  </div>
+                  <span>24px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:26px;height:26px;">
+                    <img src="./02-minimal-apothecary/logo-mark.png" alt="" style="width:16px;height:16px;object-fit:contain;" />
+                  </div>
+                  <span>16px</span>
+                </div>
+              </div>
+            </div>
+            <div class="sidebar-lockup">
+              <img class="sidebar-lockup__halo" src="../ui-kit/logo-halo.svg" alt="" />
+              <img class="sidebar-lockup__mark" src="./02-minimal-apothecary/logo-mark.png" alt="" />
+              <span class="sidebar-lockup__domain">DRDO.VN</span>
+              <img class="sidebar-lockup__divider" src="../ui-kit/botanical-divider.svg" alt="" />
+            </div>
+          </div>
+        </div>
+        <p class="card__desc">
+          <strong>Dược mỹ phẩm tối giản:</strong> Ấn triện giọt tinh chất / chữ D kép đối xứng, nét phẳng sạch. Cực sắc nét khi thu nhỏ làm favicon hoặc in lên nắp chai.
+        </p>
+      </article>
+
+      <!-- 03 -->
+      <article class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__num">Phương án 03</div>
+            <h2 class="card__title">Botanical Emblem</h2>
+          </div>
+          <span class="badge">Ấn triện cao cấp</span>
+        </div>
+        <div class="stage">
+          <div class="box box--light">
+            <span class="box__label">Nền ngà (Header)</span>
+            <img class="logo-img" src="./03-botanical-emblem/logo.png" alt="Logo phương án 03 nền sáng" />
+          </div>
+          <div class="box box--dark">
+            <span class="box__label">Nền tối (Footer / Banner)</span>
+            <img class="logo-img" src="./03-botanical-emblem/logo-dark.png" alt="Logo phương án 03 nền tối" />
+          </div>
+          <div class="row-split">
+            <div class="favicons-box">
+              <span class="favicons-title">Mark &amp; Favicon</span>
+              <div class="favicons-row">
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:56px;height:56px;">
+                    <img src="./03-botanical-emblem/logo-mark.png" alt="" style="width:44px;height:44px;object-fit:contain;" />
+                  </div>
+                  <span>48px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:36px;height:36px;">
+                    <img src="./03-botanical-emblem/logo-mark.png" alt="" style="width:26px;height:26px;object-fit:contain;" />
+                  </div>
+                  <span>24px</span>
+                </div>
+                <div class="fav-item">
+                  <div class="fav-frame" style="width:26px;height:26px;">
+                    <img src="./03-botanical-emblem/logo-mark.png" alt="" style="width:16px;height:16px;object-fit:contain;" />
+                  </div>
+                  <span>16px</span>
+                </div>
+              </div>
+            </div>
+            <div class="sidebar-lockup">
+              <img class="sidebar-lockup__halo" src="../ui-kit/logo-halo.svg" alt="" />
+              <img class="sidebar-lockup__mark" src="./03-botanical-emblem/logo-mark.png" alt="" />
+              <span class="sidebar-lockup__domain">DRDO.VN</span>
+              <img class="sidebar-lockup__divider" src="../ui-kit/botanical-divider.svg" alt="" />
+            </div>
+          </div>
+        </div>
+        <p class="card__desc">
+          <strong>Ấn triện tinh xảo:</strong> Monogram D viền chỉ vàng kết hợp dây lá thảo mộc uốn lượn và sao 4 cánh. Tỏa sáng nổi bật nhất trên nền sidebar lụa xanh.
+        </p>
+      </article>
+    </section>
+
+    <section class="uikit-section">
+      <div class="uikit-head">
+        <h2>Bộ UI Kit đi kèm (<code>public/brand/ui-kit/</code>)</h2>
+        <span>Đồng bộ cấu trúc của <code>EnglishMaterials/public/brand/ui-kit/</code></span>
+      </div>
+      <div class="uikit-grid">
+        <div class="kit-item">
+          <div class="kit-thumb"><img src="../ui-kit/forest-silk.png" alt="forest-silk.png" /></div>
+          <div class="kit-name">forest-silk.png (948×1659)</div>
+        </div>
+        <div class="kit-item">
+          <div class="kit-thumb"><img src="../ui-kit/sidebar-silk.webp" alt="sidebar-silk.webp" /></div>
+          <div class="kit-name">sidebar-silk.webp (600×1050)</div>
+        </div>
+        <div class="kit-item">
+          <div class="kit-thumb"><img src="../ui-kit/silk-band.webp" alt="silk-band.webp" /></div>
+          <div class="kit-name">silk-band.webp (1600×1008)</div>
+        </div>
+        <div class="kit-item">
+          <div class="kit-thumb kit-thumb--contain"><img src="../ui-kit/logo-halo.svg" alt="logo-halo.svg" /></div>
+          <div class="kit-name">logo-halo.svg</div>
+        </div>
+        <div class="kit-item">
+          <div class="kit-thumb kit-thumb--contain"><img src="../ui-kit/botanical-divider.svg" alt="botanical-divider.svg" /></div>
+          <div class="kit-name">botanical-divider.svg</div>
+        </div>
+        <div class="kit-item">
+          <div class="kit-thumb"><img src="../ui-kit/forest-gradient.svg" alt="forest-gradient.svg" /></div>
+          <div class="kit-name">forest-gradient.svg</div>
+        </div>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

@@ -17,10 +17,16 @@ const updateThemeSchema = z.object({
   theme: z.enum(SHOP_THEME_IDS),
 });
 
+function normalizeThemeId(value: unknown): ShopThemeId {
+  return typeof value === 'string' && (SHOP_THEME_IDS as readonly string[]).includes(value)
+    ? (value as ShopThemeId)
+    : DEFAULT_SHOP_THEME;
+}
+
 export async function getShopTheme(): Promise<ShopThemeDto> {
   const doc = await SiteSettingModel.findOne({ key: 'default' }).lean();
   return {
-    theme: (doc?.theme as ShopThemeId | undefined) ?? DEFAULT_SHOP_THEME,
+    theme: normalizeThemeId(doc?.theme),
     updatedAt: doc?.updatedAt ? doc.updatedAt.toISOString() : null,
   };
 }
@@ -31,7 +37,7 @@ export async function updateShopTheme(
 ): Promise<ShopThemeDto> {
   const { theme } = parseInput(updateThemeSchema, body, 'Giao diện không hợp lệ');
   const existing = await SiteSettingModel.findOne({ key: 'default' }).lean();
-  const previousTheme = (existing?.theme as ShopThemeId | undefined) ?? DEFAULT_SHOP_THEME;
+  const previousTheme = normalizeThemeId(existing?.theme);
 
   const updated = await SiteSettingModel.findOneAndUpdate(
     { key: 'default' },

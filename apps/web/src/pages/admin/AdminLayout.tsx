@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from 'react-router-dom';
+import { AdminBrandLockup } from '../../components/BrandLogo';
 
 const NAV_ITEMS = [
   { to: '/admin', label: 'Tổng quan', end: true },
@@ -21,6 +22,7 @@ export function AdminLayout() {
   return (
     <div className="admin-shell">
       <nav className="admin-nav" aria-label="Quản trị">
+        <AdminBrandLockup />
         {NAV_ITEMS.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.end} className="admin-nav__link">
             {item.label}

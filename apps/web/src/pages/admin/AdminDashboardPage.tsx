@@ -1,17 +1,41 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fetchAdminDashboard } from '../../api/admin';
+import { ApiRequestError } from '../../api/client';
 import { StateBlock } from '../../components/StateBlock';
 import { useAsync } from '../../hooks/useAsync';
 import { useTheme } from '../../theme/ThemeContext';
-import { getShopThemeMeta } from '../../theme/themes';
+import { getShopThemeMeta, SHOP_THEMES, type ShopThemeId } from '../../theme/themes';
 import type { AdminDashboard } from '../../types/admin';
 import { formatVnd } from '../../utils/format';
 import { ORDER_STATUS_LABELS } from '../../utils/labels';
 
 export function AdminDashboardPage() {
   const dashboard = useAsync<AdminDashboard>(async () => (await fetchAdminDashboard()).data, []);
-  const { savedTheme } = useTheme();
+  const { savedTheme, saveTheme } = useTheme();
+  const [savingThemeId, setSavingThemeId] = useState<ShopThemeId | null>(null);
+  const [themeFeedback, setThemeFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const activeThemeMeta = getShopThemeMeta(savedTheme);
+
+  async function handleQuickThemeChange(themeId: ShopThemeId) {
+    if (themeId === savedTheme || savingThemeId !== null) return;
+    setSavingThemeId(themeId);
+    setThemeFeedback(null);
+    try {
+      await saveTheme(themeId);
+      setThemeFeedback({
+        kind: 'success',
+        text: `Đã chuyển giao diện toàn shop sang "${getShopThemeMeta(themeId).name}".`,
+      });
+    } catch (error) {
+      setThemeFeedback({
+        kind: 'error',
+        text: error instanceof ApiRequestError ? error.message : 'Lưu giao diện thất bại.',
+      });
+    } finally {
+      setSavingThemeId(null);
+    }
+  }
 
   if (dashboard.status === 'loading') {
     return (
@@ -61,9 +85,14 @@ export function AdminDashboardPage() {
 
       <section className="checkout-panel" aria-labelledby="theme-heading">
         <div className="theme-summary-card">
-          <div>
-            <h2 id="theme-heading">Giao diện cửa hàng</h2>
+          <div className="theme-summary-card__left">
+            <h2 id="theme-heading">Giao diện toàn shop (theo 3 phương án Logo)</h2>
             <div className="theme-summary-card__info">
+              <img
+                className="theme-summary-card__logo"
+                src={activeThemeMeta.logoLight}
+                alt={activeThemeMeta.name}
+              />
               <div className="theme-swatches" aria-hidden="true">
                 {activeThemeMeta.swatches.map((hex) => (
                   <span
@@ -74,14 +103,45 @@ export function AdminDashboardPage() {
                 ))}
               </div>
               <span>
-                Đang áp dụng: <strong>{activeThemeMeta.name}</strong>
+                Đang áp dụng: <strong>{activeThemeMeta.code} · {activeThemeMeta.name}</strong>
               </span>
             </div>
           </div>
           <Link className="button button--outline" to="/admin/theme">
-            Thay đổi giao diện
+            Xem trước &amp; tùy chỉnh
           </Link>
         </div>
+
+        <div className="theme-quick-switch" role="group" aria-label="Chọn nhanh phương án Logo toàn shop">
+          {SHOP_THEMES.map((item) => {
+            const active = item.id === savedTheme;
+            const busy = savingThemeId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`theme-quick-pill${active ? ' theme-quick-pill--active' : ''}`}
+                disabled={savingThemeId !== null || active}
+                onClick={() => void handleQuickThemeChange(item.id)}
+              >
+                <img src={item.logoMark} alt="" aria-hidden="true" />
+                <span>
+                  {item.code}: {item.name}
+                  {busy ? ' (đang lưu…)' : active ? ' ✓' : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {themeFeedback ? (
+          <p
+            className={themeFeedback.kind === 'error' ? 'error-text' : 'success-text'}
+            role={themeFeedback.kind === 'error' ? 'alert' : 'status'}
+          >
+            {themeFeedback.text}
+          </p>
+        ) : null}
       </section>
 
       <section className="checkout-panel" aria-labelledby="status-heading">

@@ -8,32 +8,11 @@ import {
 import { Link, NavLink, Outlet, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
+import { useTheme } from '../theme/ThemeContext';
+import { getShopThemeMeta } from '../theme/themes';
 import type { AuthUser } from '../types/auth';
 import { ACCOUNT_NAV_ITEMS, type AccountNavIcon } from './accountNav';
-
-function LeafMark({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 21c6-3.5 8-8.5 7.5-15.5C13 5.5 8 7.5 5.5 12.5c-1.6 3.3-.3 6.7 2.5 8 .9.4 2.7.6 4 .5Z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <path d="M12 21c0-6 2.5-10 7-14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function Logo() {
-  return (
-    <Link className="logo" to="/" aria-label="DRDO — trang chủ">
-      <LeafMark className="logo__leaf" />
-      <span className="logo__word">DRDO</span>
-      <span className="logo__tag">Pure skin · Brighter tomorrow</span>
-    </Link>
-  );
-}
+import { BrandLogo } from './BrandLogo';
 
 function SearchForm() {
   const navigate = useNavigate();
@@ -285,6 +264,9 @@ function AuthActions() {
 }
 
 export function Layout() {
+  const { activeTheme } = useTheme();
+  const activeThemeMeta = getShopThemeMeta(activeTheme);
+
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
@@ -292,13 +274,12 @@ export function Layout() {
       </a>
       <header className="site-header">
         <div className="container site-header__inner">
-          <Logo />
+          <BrandLogo size="header" />
           <nav className="site-nav" aria-label="Điều hướng chính">
             <NavLink to="/" end>
               Trang chủ
             </NavLink>
             <NavLink to="/products">Sản phẩm</NavLink>
-            <Link to="/#ingredients">Thành phần thiên nhiên</Link>
             <Link to="/#commitment">Về DRDO</Link>
           </nav>
           <div className="site-header__actions">
@@ -319,7 +300,7 @@ export function Layout() {
       <footer className="site-footer">
         <div className="container site-footer__inner">
           <div className="site-footer__brand">
-            <Logo />
+            <BrandLogo surface={activeThemeMeta.footerDark ? 'dark' : 'light'} size="footer" />
             <p className="site-footer__tagline">
               Làn da khỏe đẹp hơn.
               <br />

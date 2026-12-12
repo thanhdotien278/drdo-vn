@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test';
 import {
   applyThemeToDocument,
   DEFAULT_THEME_ID,
+  getShopThemeMeta,
   isShopThemeId,
   readCachedTheme,
   THEME_STORAGE_KEY,
@@ -10,6 +11,7 @@ import {
 
 const store = new Map<string, string>();
 const dataset: Record<string, string | undefined> = {};
+const faviconLink = { rel: 'icon', type: 'image/png', href: '' };
 
 (globalThis as { window?: unknown }).window = {
   localStorage: {
@@ -23,37 +25,44 @@ const dataset: Record<string, string | undefined> = {};
   documentElement: {
     dataset,
   },
+  querySelector: (selector: string) => (selector === 'link[rel="icon"]' ? faviconLink : null),
 };
 
 beforeEach(() => {
   store.clear();
   delete dataset.theme;
+  faviconLink.href = '';
 });
 
-test('isShopThemeId validates known themes and readCachedTheme falls back safely', () => {
-  assert.equal(isShopThemeId('botanical'), true);
-  assert.equal(isShopThemeId('midnight-luxe'), true);
-  assert.equal(isShopThemeId('neon-invalid'), false);
+test('isShopThemeId validates 3 logo themes and readCachedTheme falls back safely on legacy values', () => {
+  assert.equal(isShopThemeId('botanical-editorial'), true);
+  assert.equal(isShopThemeId('minimal-apothecary'), true);
+  assert.equal(isShopThemeId('botanical-emblem'), true);
+  assert.equal(isShopThemeId('rose-clay'), false);
+  assert.equal(isShopThemeId('botanical'), false);
   assert.equal(isShopThemeId(null), false);
 
   assert.equal(readCachedTheme(), DEFAULT_THEME_ID);
-  store.set(THEME_STORAGE_KEY, 'unknown-theme');
+  store.set(THEME_STORAGE_KEY, 'rose-clay');
   assert.equal(readCachedTheme(), DEFAULT_THEME_ID);
 
-  store.set(THEME_STORAGE_KEY, 'rose-clay');
-  assert.equal(readCachedTheme(), 'rose-clay');
+  store.set(THEME_STORAGE_KEY, 'minimal-apothecary');
+  assert.equal(readCachedTheme(), 'minimal-apothecary');
 });
 
-test('applyThemeToDocument updates dataset.theme and respects persistCache', () => {
-  applyThemeToDocument('rose-clay');
-  assert.equal(dataset.theme, 'rose-clay');
-  assert.equal(store.get(THEME_STORAGE_KEY), 'rose-clay');
+test('applyThemeToDocument updates dataset.theme, favicon href, and respects persistCache', () => {
+  applyThemeToDocument('minimal-apothecary');
+  assert.equal(dataset.theme, 'minimal-apothecary');
+  assert.equal(store.get(THEME_STORAGE_KEY), 'minimal-apothecary');
+  assert.equal(faviconLink.href, getShopThemeMeta('minimal-apothecary').logoMark);
 
-  applyThemeToDocument('midnight-luxe', { persistCache: false });
-  assert.equal(dataset.theme, 'midnight-luxe');
-  assert.equal(store.get(THEME_STORAGE_KEY), 'rose-clay');
+  applyThemeToDocument('botanical-emblem', { persistCache: false });
+  assert.equal(dataset.theme, 'botanical-emblem');
+  assert.equal(store.get(THEME_STORAGE_KEY), 'minimal-apothecary');
+  assert.equal(faviconLink.href, getShopThemeMeta('botanical-emblem').logoMark);
 
-  applyThemeToDocument('botanical');
+  applyThemeToDocument('botanical-editorial');
   assert.equal(dataset.theme, undefined);
-  assert.equal(store.get(THEME_STORAGE_KEY), 'botanical');
+  assert.equal(store.get(THEME_STORAGE_KEY), 'botanical-editorial');
+  assert.equal(faviconLink.href, getShopThemeMeta('botanical-editorial').logoMark);
 });

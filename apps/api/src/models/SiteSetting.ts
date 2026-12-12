@@ -1,16 +1,14 @@
 import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
 
 export const SHOP_THEME_IDS = [
-  'botanical',
-  'rose-clay',
-  'ocean-mineral',
-  'warm-amber',
-  'midnight-luxe',
+  'botanical-editorial',
+  'minimal-apothecary',
+  'botanical-emblem',
 ] as const;
 
 export type ShopThemeId = (typeof SHOP_THEME_IDS)[number];
 
-export const DEFAULT_SHOP_THEME: ShopThemeId = 'botanical';
+export const DEFAULT_SHOP_THEME: ShopThemeId = 'botanical-editorial';
 
 const siteSettingSchema = new Schema(
   {

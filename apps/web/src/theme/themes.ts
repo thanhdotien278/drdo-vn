@@ -1,59 +1,66 @@
 export const SHOP_THEME_IDS = [
-  'botanical',
-  'rose-clay',
-  'ocean-mineral',
-  'warm-amber',
-  'midnight-luxe',
+  'botanical-editorial',
+  'minimal-apothecary',
+  'botanical-emblem',
 ] as const;
 
 export type ShopThemeId = (typeof SHOP_THEME_IDS)[number];
 
-export const DEFAULT_THEME_ID: ShopThemeId = 'botanical';
+export const DEFAULT_THEME_ID: ShopThemeId = 'botanical-editorial';
 export const THEME_STORAGE_KEY = 'drdo.shopTheme';
 
 export interface ShopThemeMeta {
   id: ShopThemeId;
+  code: string;
   name: string;
+  badge: string;
   description: string;
-  isDark: boolean;
+  footerDark: boolean;
+  logoLight: string;
+  logoDark: string;
+  logoMark: string;
   swatches: [string, string, string, string];
 }
 
 export const SHOP_THEMES: readonly ShopThemeMeta[] = [
   {
-    id: 'botanical',
-    name: 'Rừng xanh Thảo mộc',
-    description: 'Mặc định DrDo.vn — xanh rừng tự nhiên, nền ngà dịu và điểm nhấn vàng.',
-    isDark: false,
+    id: 'botanical-editorial',
+    code: 'Phương án 01',
+    name: 'Botanical Editorial',
+    badge: 'Gợi ý chính',
+    description:
+      'Biên tập thảo mộc sang trọng — xanh rừng #2F5D33, nền ngà #FAF9F4, bo góc mềm 14px và chữ D ôm lá trà.',
+    footerDark: false,
+    logoLight: '/brand/proposals/01-botanical-editorial/logo.png',
+    logoDark: '/brand/proposals/01-botanical-editorial/logo-dark.png',
+    logoMark: '/brand/proposals/01-botanical-editorial/logo-mark.png',
     swatches: ['#2f5d33', '#718a62', '#faf9f4', '#d9a428'],
   },
   {
-    id: 'rose-clay',
-    name: 'Hoa hồng & Đất nung',
-    description: 'Sắc hồng đất ấm áp kết hợp nền ngà phấn, phù hợp chiến dịch làm đẹp dịu nhẹ.',
-    isDark: false,
-    swatches: ['#883a4b', '#7a4b53', '#fcf8f7', '#c8943a'],
+    id: 'minimal-apothecary',
+    code: 'Phương án 02',
+    name: 'Minimal Apothecary',
+    badge: 'Tối giản hiện đại',
+    description:
+      'Dược mỹ phẩm tối giản — nền sương #F9FAF7, bo góc sắc gọn, đổ bóng phẳng nhẹ và ấn triện giọt tinh chất D-kép.',
+    footerDark: false,
+    logoLight: '/brand/proposals/02-minimal-apothecary/logo.png',
+    logoDark: '/brand/proposals/02-minimal-apothecary/logo-dark.png',
+    logoMark: '/brand/proposals/02-minimal-apothecary/logo-mark.png',
+    swatches: ['#23472b', '#5d7953', '#f9faf7', '#d9a428'],
   },
   {
-    id: 'ocean-mineral',
-    name: 'Khoáng biển Dịu mát',
-    description: 'Tông xanh khoáng biển thanh khiết trên nền sương sáng, mang lại cảm giác cấp ẩm.',
-    isDark: false,
-    swatches: ['#1c5a68', '#45717b', '#f5fafa', '#c99636'],
-  },
-  {
-    id: 'warm-amber',
-    name: 'Mật ong & Hổ phách',
-    description: 'Sắc nâu hổ phách trầm ấm trên nền kem thảo dược, tôn nét tinh chất thiên nhiên.',
-    isDark: false,
-    swatches: ['#7a4b1e', '#7a603b', '#fcf9f2', '#c88e1e'],
-  },
-  {
-    id: 'midnight-luxe',
-    name: 'Đêm rừng Sang trọng',
-    description: 'Giao diện tối cao cấp nền xanh rừng đêm, chữ ngà sáng và điểm nhấn sage vàng.',
-    isDark: true,
-    swatches: ['#8bc292', '#111a14', '#1a271e', '#e5b94c'],
+    id: 'botanical-emblem',
+    code: 'Phương án 03',
+    name: 'Botanical Emblem',
+    badge: 'Ấn triện cao cấp',
+    description:
+      'Ấn triện thảo mộc quý phái — ngọc lục bảo #1B4324, vàng champagne #C99528, nền ngà ấm và footer lụa xanh rừng sâu.',
+    footerDark: true,
+    logoLight: '/brand/proposals/03-botanical-emblem/logo.png',
+    logoDark: '/brand/proposals/03-botanical-emblem/logo-dark.png',
+    logoMark: '/brand/proposals/03-botanical-emblem/logo-mark.png',
+    swatches: ['#1b4324', '#17261a', '#faf7f0', '#c99528'],
   },
 ];
 
@@ -85,6 +92,19 @@ export function applyThemeToDocument(
       delete root.dataset.theme;
     } else {
       root.dataset.theme = theme;
+    }
+
+    if (typeof document.querySelector === 'function') {
+      let favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+      if (!favicon && typeof document.createElement === 'function' && document.head) {
+        favicon = document.createElement('link');
+        favicon.rel = 'icon';
+        favicon.type = 'image/png';
+        document.head.appendChild(favicon);
+      }
+      if (favicon) {
+        favicon.href = getShopThemeMeta(theme).logoMark;
+      }
     }
   }
 

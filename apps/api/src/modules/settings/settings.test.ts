@@ -83,25 +83,25 @@ after(async () => {
   await mongoose.default.disconnect();
 });
 
-test('GET /api/settings/theme defaults to botanical before any admin update', async () => {
+test('GET /api/settings/theme defaults to botanical-editorial before any admin update', async () => {
   const res = await api('GET', '/api/settings/theme');
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { theme: 'botanical', updatedAt: null });
+  assert.deepEqual(res.body.data, { theme: 'botanical-editorial', updatedAt: null });
 });
 
 test('PATCH /api/admin/settings/theme enforces admin role and validates theme id', async () => {
-  const unauth = await api('PATCH', '/api/admin/settings/theme', { body: { theme: 'rose-clay' } });
+  const unauth = await api('PATCH', '/api/admin/settings/theme', { body: { theme: 'minimal-apothecary' } });
   assert.equal(unauth.status, 401);
 
   const custRes = await api('PATCH', '/api/admin/settings/theme', {
     token: customerToken,
-    body: { theme: 'rose-clay' },
+    body: { theme: 'minimal-apothecary' },
   });
   assert.equal(custRes.status, 403);
 
   const empRes = await api('PATCH', '/api/admin/settings/theme', {
     token: employeeToken,
-    body: { theme: 'rose-clay' },
+    body: { theme: 'minimal-apothecary' },
   });
   assert.equal(empRes.status, 403);
 
@@ -115,21 +115,34 @@ test('PATCH /api/admin/settings/theme enforces admin role and validates theme id
 test('admin updates shop-wide theme, public endpoint reflects it, and audit log is recorded', async () => {
   const patchRes = await api('PATCH', '/api/admin/settings/theme', {
     token: adminToken,
-    body: { theme: 'midnight-luxe' },
+    body: { theme: 'botanical-emblem' },
   });
   assert.equal(patchRes.status, 200);
   const updated = patchRes.body.data as { theme: string; updatedAt: string | null };
-  assert.equal(updated.theme, 'midnight-luxe');
+  assert.equal(updated.theme, 'botanical-emblem');
   assert.ok(typeof updated.updatedAt === 'string' && updated.updatedAt.length > 0);
 
   const publicRes = await api('GET', '/api/settings/theme');
   assert.equal(publicRes.status, 200);
-  assert.equal((publicRes.body.data as { theme: string }).theme, 'midnight-luxe');
+  assert.equal((publicRes.body.data as { theme: string }).theme, 'botanical-emblem');
 
   const { AuditLogModel } = await import('../../models/AuditLog.js');
   const logs = await AuditLogModel.find({ action: 'settings.theme_update' }).lean();
   assert.equal(logs.length, 1);
   assert.equal(logs[0].entityType, 'site_setting');
-  assert.deepEqual(logs[0].previousValue, { theme: 'botanical' });
-  assert.deepEqual(logs[0].nextValue, { theme: 'midnight-luxe' });
+  assert.deepEqual(logs[0].previousValue, { theme: 'botanical-editorial' });
+  assert.deepEqual(logs[0].nextValue, { theme: 'botanical-emblem' });
+});
+
+test('GET /api/settings/theme normalizes legacy theme values safely to botanical-editorial', async () => {
+  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
+  await SiteSettingModel.collection.updateOne(
+    { key: 'default' },
+    { $set: { theme: 'botanical' } },
+    { upsert: true },
+  );
+
+  const res = await api('GET', '/api/settings/theme');
+  assert.equal(res.status, 200);
+  assert.equal((res.body.data as { theme: string }).theme, 'botanical-editorial');
 });
