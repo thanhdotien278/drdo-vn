@@ -36,8 +36,9 @@ import {
   getOrCreateAccount,
   maxRedeemablePoints,
   redeemPoints,
-  shippingFeeForTier,
+  resolveEffectiveShipping,
   validateRedemption,
+  type EffectiveShippingResult,
 } from '../loyalty/loyalty.service.js';
 import {
   releaseCouponRedemption,
@@ -354,19 +355,17 @@ async function undoOrderWrites(orderId: Types.ObjectId | undefined, lines: Order
   }
 }
 
-function computeShippingFee(
+function computeShipping(
   discountedSubtotal: number,
   settings: ShopSettingsDto,
   tier: MembershipTierDocument | null,
-): number {
-  const siteThreshold = settings.shipping.freeShippingThreshold;
-  if (siteThreshold !== null && discountedSubtotal >= siteThreshold) {
-    return 0;
-  }
-  if (tier) {
-    return shippingFeeForTier(tier, discountedSubtotal, settings.shipping.defaultFee);
-  }
-  return settings.shipping.defaultFee;
+): EffectiveShippingResult {
+  return resolveEffectiveShipping({
+    discountedSubtotal,
+    defaultShippingFee: settings.shipping.defaultFee,
+    siteFreeShippingThreshold: settings.shipping.freeShippingThreshold,
+    tier,
+  });
 }
 
 /**
@@ -440,7 +439,7 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     : null;
 
   const discountAmount = applied?.discountAmount ?? 0;
-  const shippingFee = computeShippingFee(subtotal - discountAmount, settings, tier);
+  const shippingFee = computeShipping(subtotal - discountAmount, settings, tier).shippingFee;
   const totals = computeOrderTotals({
     lineItems: lines,
     discountAmount,
@@ -552,6 +551,7 @@ export interface OrderPreviewDto {
     earnMultiplier: number;
     freeShippingThreshold: number | null;
     freeShippingApplied: boolean;
+    freeShippingSource: 'tier' | 'store' | null;
     maxRedeemablePoints: number;
     pointsToRedeem: number;
   } | null;
@@ -595,7 +595,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
         })
       : null;
     const discountAmount = applied?.discountAmount ?? 0;
-    const shippingFee = computeShippingFee(subtotal - discountAmount, settings, null);
+    const shippingFee = computeShipping(subtotal - discountAmount, settings, null).shippingFee;
     return {
       itemCount: lines.reduce((sum, item) => sum + item.qty, 0),
       totals: computeOrderTotals({
@@ -628,7 +628,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
   if (data.pointsToRedeem > 0) {
     validateRedemption(data.pointsToRedeem, subtotal, balance);
   }
-  const shippingFee = computeShippingFee(subtotal - discountAmount, settings, tier);
+  const shippingResult = computeShipping(subtotal - discountAmount, settings, tier);
 
   return {
     itemCount: lines.reduce((sum, item) => sum + item.qty, 0),
@@ -636,7 +636,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
       lineItems: lines,
       discountAmount,
       couponRef: applied?.snapshot ?? null,
-      shippingFee,
+      shippingFee: shippingResult.shippingFee,
       pointsRedeemed: data.pointsToRedeem,
     }),
     loyalty: {
@@ -644,11 +644,9 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
       tierCode,
       tierName: tier?.name ?? tierCode,
       earnMultiplier: tier?.earnMultiplier ?? 1,
-      freeShippingThreshold: tier?.freeShippingThreshold ?? settings.shipping.freeShippingThreshold ?? null,
-      freeShippingApplied:
-        shippingFee === 0 &&
-        tier?.freeShippingThreshold != null &&
-        (tier.freeShippingThreshold === 0 || subtotal - discountAmount >= tier.freeShippingThreshold),
+      freeShippingThreshold: shippingResult.effectiveThreshold,
+      freeShippingApplied: shippingResult.freeShippingApplied,
+      freeShippingSource: shippingResult.freeShippingSource,
       maxRedeemablePoints: maxRedeemablePoints(balance, subtotal),
       pointsToRedeem: data.pointsToRedeem,
     },

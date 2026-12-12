@@ -669,7 +669,13 @@ export function CheckoutPage() {
                 </dd>
               </div>
               {loyalty?.freeShippingApplied ? (
-                <p className="muted">Miễn phí vận chuyển theo hạng {loyalty.tierName}.</p>
+                <p className="muted">
+                  {loyalty.freeShippingSource === 'store'
+                    ? 'Miễn phí vận chuyển theo ngưỡng cửa hàng.'
+                    : `Miễn phí vận chuyển theo hạng ${loyalty.tierName}.`}
+                </p>
+              ) : totals.shippingFee === 0 ? (
+                <p className="muted">Miễn phí vận chuyển theo ngưỡng cửa hàng.</p>
               ) : null}
               <div className="summary-row summary-row--total">
                 <dt>Tổng cộng</dt>

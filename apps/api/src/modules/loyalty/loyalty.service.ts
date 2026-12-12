@@ -52,7 +52,7 @@ export interface LoyaltyPointsAggregate {
   lifetimeEarned: number;
 }
 
-/** balance = Σ delta; lifetimeEarned = Σ max(0, delta). */
+/** balance = Σ delta; lifetimeEarned = Σ positive delta excluding refund entries. */
 export async function aggregatePoints(
   userId: Types.ObjectId | string,
 ): Promise<LoyaltyPointsAggregate> {
@@ -65,7 +65,15 @@ export async function aggregatePoints(
       $group: {
         _id: '$userId',
         balance: { $sum: '$delta' },
-        lifetimeEarned: { $sum: { $max: [0, '$delta'] } },
+        lifetimeEarned: {
+          $sum: {
+            $cond: [
+              { $and: [{ $gt: ['$delta', 0] }, { $ne: ['$kind', 'refund'] }] },
+              '$delta',
+              0,
+            ],
+          },
+        },
       },
     },
   ]).exec();
@@ -146,8 +154,8 @@ export async function appendEntry(input: AppendEntryInput): Promise<LoyaltyLedge
 }
 
 /**
- * FR-08 — accrual at `processing → shipped`, once per order.
- * earnBase = grandTotal - shippingFee; base = floor(earnBase/1000);
+ * FR-18.2 — accrual at `shipped → delivered`, once per order.
+ * earnBase = max(0, grandTotal - shippingFee); base = floor(earnBase/1000);
  * awarded = floor(base × multiplier of the customer's CURRENT tier).
  * A row is written even when awarded = 0 (idempotency marker), and the
  * unique partial index on orderId turns replays into silent no-ops.
@@ -278,6 +286,65 @@ export async function redeemPoints(input: {
   });
 }
 
+export interface EffectiveShippingResult {
+  shippingFee: number;
+  effectiveThreshold: number | null;
+  freeShippingApplied: boolean;
+  freeShippingSource: 'tier' | 'store' | null;
+}
+
+/**
+ * Combines SiteSetting shipping config and the customer's membership tier
+ * free-shipping benefit: picks the lowest (most favorable) threshold
+ * (`0` = always free) and evaluates against `max(0, discountedSubtotal)`.
+ */
+export function resolveEffectiveShipping(input: {
+  discountedSubtotal: number;
+  defaultShippingFee?: number;
+  siteFreeShippingThreshold?: number | null;
+  tier?: MembershipTierDocument | null;
+}): EffectiveShippingResult {
+  const baseSubtotal = Math.max(0, input.discountedSubtotal);
+  const defaultFee = input.defaultShippingFee ?? SHIPPING_FEE_VND;
+  const siteThreshold = input.siteFreeShippingThreshold ?? null;
+  const tierThreshold = input.tier?.freeShippingThreshold ?? null;
+
+  const candidates = [siteThreshold, tierThreshold].filter((v): v is number => v !== null);
+  if (candidates.length === 0) {
+    return {
+      shippingFee: defaultFee,
+      effectiveThreshold: null,
+      freeShippingApplied: false,
+      freeShippingSource: null,
+    };
+  }
+
+  const effectiveThreshold = Math.min(...candidates);
+  const isFree = effectiveThreshold === 0 || baseSubtotal >= effectiveThreshold;
+  if (!isFree) {
+    return {
+      shippingFee: defaultFee,
+      effectiveThreshold,
+      freeShippingApplied: false,
+      freeShippingSource: null,
+    };
+  }
+
+  const tierCovers =
+    tierThreshold !== null && (tierThreshold === 0 || baseSubtotal >= tierThreshold);
+  const freeShippingSource: 'tier' | 'store' =
+    tierCovers && (siteThreshold === null || tierThreshold <= siteThreshold)
+      ? 'tier'
+      : 'store';
+
+  return {
+    shippingFee: 0,
+    effectiveThreshold,
+    freeShippingApplied: true,
+    freeShippingSource,
+  };
+}
+
 /**
  * Tier free-shipping: fee = 0 when the threshold is 0 (always free) or the
  * discounted subtotal (pre-redemption) reaches it; `null` = no benefit.
@@ -287,10 +354,12 @@ export function shippingFeeForTier(
   discountedSubtotal: number,
   defaultShippingFee: number = SHIPPING_FEE_VND,
 ): number {
-  const threshold = tier?.freeShippingThreshold;
-  if (threshold === 0) return 0;
-  if (threshold != null && discountedSubtotal >= threshold) return 0;
-  return defaultShippingFee;
+  return resolveEffectiveShipping({
+    discountedSubtotal,
+    defaultShippingFee,
+    siteFreeShippingThreshold: null,
+    tier,
+  }).shippingFee;
 }
 
 // ---------- Customer-facing reads ----------
@@ -374,6 +443,7 @@ export async function listMembershipTiers(): Promise<MembershipTierDto[]> {
 export async function updateMembershipTier(
   id: string,
   input: unknown,
+  actor: AuditActorInput,
 ): Promise<MembershipTierDto> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest('ID hạng thành viên không hợp lệ');
@@ -383,6 +453,14 @@ export async function updateMembershipTier(
   if (!tier) {
     throw ApiError.notFound('Không tìm thấy hạng thành viên');
   }
+  const previousValue = {
+    name: tier.name,
+    minLifetimePoints: tier.minLifetimePoints,
+    earnMultiplier: tier.earnMultiplier,
+    freeShippingThreshold: tier.freeShippingThreshold,
+    isActive: tier.isActive,
+    displayOrder: tier.displayOrder,
+  };
   if (data.name !== undefined) tier.name = data.name;
   if (data.minLifetimePoints !== undefined) tier.minLifetimePoints = data.minLifetimePoints;
   if (data.earnMultiplier !== undefined) tier.earnMultiplier = data.earnMultiplier;
@@ -392,6 +470,23 @@ export async function updateMembershipTier(
   if (data.isActive !== undefined) tier.isActive = data.isActive;
   if (data.displayOrder !== undefined) tier.displayOrder = data.displayOrder;
   await tier.save();
+
+  await recordAudit({
+    actor,
+    action: 'loyalty.tier_update',
+    entityType: 'membership_tier',
+    entityId: tier._id,
+    previousValue,
+    nextValue: {
+      name: tier.name,
+      minLifetimePoints: tier.minLifetimePoints,
+      earnMultiplier: tier.earnMultiplier,
+      freeShippingThreshold: tier.freeShippingThreshold,
+      isActive: tier.isActive,
+      displayOrder: tier.displayOrder,
+    },
+  });
+
   return toMembershipTierDto(tier);
 }
 

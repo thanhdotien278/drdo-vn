@@ -241,9 +241,9 @@ export async function transitionOrderStatus(
       ).exec();
       throw error;
     }
-    // Epic 8 — loyalty accrual runs once per order at shipment. Errors
-    // propagate like the inventory side-effect (status already committed);
-    // a duplicate-key replay is a silent no-op inside accrueForOrder.
+  } else if (toStatus === 'delivered') {
+    // Story 5.3 — loyalty accrual runs once per order at `delivered` (FR-18.2).
+    // Duplicate-key replay is a silent no-op inside accrueForOrder.
     if (order.userId) {
       await accrueForOrder(order, actor);
     }

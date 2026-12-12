@@ -81,6 +81,15 @@ async function shipOrder(token: string, orderNo: string) {
   });
 }
 
+async function deliverOrder(token: string, orderNo: string) {
+  const shipped = await shipOrder(token, orderNo);
+  assert.equal(shipped.status, 200, JSON.stringify(shipped.body));
+  return api('PATCH', `/api/employee/orders/${orderNo}/status`, {
+    token,
+    body: { status: 'delivered' },
+  });
+}
+
 async function adjustPoints(adminToken: string, customerId: string, points: number, reason: string) {
   return api('POST', `/api/admin/customers/${customerId}/loyalty/adjustments`, {
     token: adminToken,
@@ -132,6 +141,7 @@ before(async () => {
   const { LoyaltyAccountModel } = await import('../../models/LoyaltyAccount.js');
   const { MembershipTierModel } = await import('../../models/MembershipTier.js');
   const { AuditLogModel } = await import('../../models/AuditLog.js');
+  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
   const { hashPassword } = await import('../auth/password.js');
 
   await connectDatabase(TEST_MONGO_URI);
@@ -149,6 +159,7 @@ before(async () => {
     LoyaltyAccountModel.deleteMany({}),
     MembershipTierModel.deleteMany({}),
     AuditLogModel.deleteMany({}),
+    SiteSettingModel.deleteMany({}),
   ]);
   await LoyaltyLedgerEntryModel.syncIndexes();
   await LoyaltyAccountModel.syncIndexes();
@@ -234,7 +245,7 @@ after(async () => {
 
 // ---------- Accrual ----------
 
-test('accrual at shipped: grandTotal 2,150,000 with 30,000 fee earns 2,120 pts once', async () => {
+test('accrual at delivered only: shipped/paid do not accrue; delivered earns 2,120 pts once', async () => {
   const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
   const { OrderModel } = await import('../../models/Order.js');
   const { accrueForOrder } = await import('./loyalty.service.js');
@@ -247,22 +258,40 @@ test('accrual at shipped: grandTotal 2,150,000 with 30,000 fee earns 2,120 pts o
   const order = res.body.data as { id: string; orderNo: string; totals: { grandTotal: number } };
   assert.equal(order.totals.grandTotal, 2_150_000);
 
+  // Paid + shipped must NOT accrue points yet.
+  const paid = await api('PATCH', `/api/employee/orders/${order.orderNo}/payment`, {
+    token: employee,
+    body: { paymentStatus: 'paid' },
+  });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
   const shipped = await shipOrder(employee, order.orderNo);
   assert.equal(shipped.status, 200, JSON.stringify(shipped.body));
+  assert.equal(
+    (await LoyaltyLedgerEntryModel.find({ orderNo: order.orderNo, kind: 'accrual' }).exec()).length,
+    0,
+    'shipped/paid must not accrue points',
+  );
+
+  // Delivered accrues once.
+  const delivered = await api('PATCH', `/api/employee/orders/${order.orderNo}/status`, {
+    token: employee,
+    body: { status: 'delivered' },
+  });
+  assert.equal(delivered.status, 200, JSON.stringify(delivered.body));
 
   const entries = await LoyaltyLedgerEntryModel.find({ orderNo: order.orderNo }).exec();
   const accruals = entries.filter((entry) => entry.kind === 'accrual');
   assert.equal(accruals.length, 1, 'exactly one accrual entry');
   assert.equal(accruals[0].delta, 2120);
   assert.equal(accruals[0].balanceAfter, 2120);
-  assert.ok(accruals[0].actor?.userId, 'accrual records the shipping actor');
+  assert.ok(accruals[0].actor?.userId, 'accrual records the delivering actor');
 
   const summary = await api('GET', '/api/loyalty', { token });
   assert.equal((summary.body.data as { balance: number }).balance, 2120);
   assert.equal((summary.body.data as { lifetimeEarned: number }).lifetimeEarned, 2120);
   assert.equal((summary.body.data as { tierCode: string }).tierCode, 'SILVER');
 
-  // Duplicate ship replay: a second accrual attempt is a silent no-op.
+  // Duplicate deliver replay: a second accrual attempt is a silent no-op.
   const doc = await OrderModel.findOne({ orderNo: order.orderNo }).exec();
   await accrueForOrder(doc!);
   const after = await LoyaltyLedgerEntryModel.find({
@@ -272,7 +301,7 @@ test('accrual at shipped: grandTotal 2,150,000 with 30,000 fee earns 2,120 pts o
   assert.equal(after.length, 1, 'replay adds nothing');
 });
 
-test('zero accrual: earnBase < 1000 still writes a delta=0 accrual marker', async () => {
+test('zero accrual: earnBase < 1000 still writes a delta=0 accrual marker at delivered', async () => {
   const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
   const token = await login('loyal-accrue@test.dev');
   const employee = await login('loyal-employee@test.dev');
@@ -282,13 +311,30 @@ test('zero accrual: earnBase < 1000 still writes a delta=0 accrual marker', asyn
   assert.equal(res.status, 201);
   const orderNo = (res.body.data as { orderNo: string }).orderNo;
 
-  assert.equal((await shipOrder(employee, orderNo)).status, 200);
+  assert.equal((await deliverOrder(employee, orderNo)).status, 200);
   const accrual = await LoyaltyLedgerEntryModel.findOne({
     orderNo,
     kind: 'accrual',
   }).exec();
   assert.ok(accrual, 'accrual marker row exists even when nothing is earned');
   assert.equal(accrual.delta, 0);
+});
+
+test('guest order at delivered never accrues points', async () => {
+  const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
+  const employee = await login('loyal-employee@test.dev');
+  const res = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      shipping: SHIPPING,
+      items: [{ productId: products.mil.id, qty: 1 }],
+    },
+  });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const orderNo = (res.body.data as { orderNo: string }).orderNo;
+  assert.equal((await deliverOrder(employee, orderNo)).status, 200);
+  const entries = await LoyaltyLedgerEntryModel.find({ orderNo }).exec();
+  assert.equal(entries.length, 0, 'guest orders must not write any loyalty ledger entry');
 });
 
 test('tier multiplier: Silver customer earns 1.1x (base 1000 → 1100 pts)', async () => {
@@ -304,7 +350,7 @@ test('tier multiplier: Silver customer earns 1.1x (base 1000 → 1100 pts)', asy
   const res = await checkoutOrder(token);
   assert.equal(res.status, 201);
   const orderNo = (res.body.data as { orderNo: string }).orderNo;
-  assert.equal((await shipOrder(employee, orderNo)).status, 200);
+  assert.equal((await deliverOrder(employee, orderNo)).status, 200);
 
   const entries = await ledgerFor('loyal-multiplier@test.dev');
   const accrual = entries.find((entry) => entry.kind === 'accrual');
@@ -327,7 +373,7 @@ test('tier upgrade: crossing a floor writes a tier_change entry and raises tierC
   const res = await checkoutOrder(token);
   assert.equal(res.status, 201);
   const orderNo = (res.body.data as { orderNo: string }).orderNo;
-  assert.equal((await shipOrder(employee, orderNo)).status, 200);
+  assert.equal((await deliverOrder(employee, orderNo)).status, 200);
 
   account = await LoyaltyAccountModel.findOne({ userId: customerId }).exec();
   assert.equal(account?.tierCode, 'SILVER');
@@ -549,7 +595,8 @@ test('GET /loyalty/history returns the paginated ledger; employees are rejected 
   assert.equal((await api('GET', '/api/loyalty/history', { token: employee })).status, 403);
 });
 
-test('GET/PATCH /admin/loyalty/tiers lists tiers sorted by floor and applies edits', async () => {
+test('GET/PATCH /admin/loyalty/tiers lists tiers, writes AuditLog, and enforces admin RBAC', async () => {
+  const { AuditLogModel } = await import('../../models/AuditLog.js');
   const admin = await login('loyal-admin@test.dev');
   const employee = await login('loyal-employee@test.dev');
 
@@ -570,6 +617,12 @@ test('GET/PATCH /admin/loyalty/tiers lists tiers sorted by floor and applies edi
   );
 
   const silver = tiers.find((tier) => tier.code === 'SILVER')!;
+  const employeePatch = await api('PATCH', `/api/admin/loyalty/tiers/${silver.id}`, {
+    token: employee,
+    body: { name: 'Blocked' },
+  });
+  assert.equal(employeePatch.status, 403);
+
   const patched = await api('PATCH', `/api/admin/loyalty/tiers/${silver.id}`, {
     token: admin,
     body: { name: 'Bạc mới', earnMultiplier: 1.2 },
@@ -579,6 +632,12 @@ test('GET/PATCH /admin/loyalty/tiers lists tiers sorted by floor and applies edi
   assert.equal(updated.name, 'Bạc mới');
   assert.equal(updated.earnMultiplier, 1.2);
   assert.equal(updated.displayOrder, silver.displayOrder, 'displayOrder round-trips');
+
+  const audit = await AuditLogModel.findOne({ action: 'loyalty.tier_update' })
+    .sort({ createdAt: -1 })
+    .exec();
+  assert.ok(audit, 'tier update writes an AuditLog record');
+  assert.equal((audit.nextValue as { name: string }).name, 'Bạc mới');
 
   // Restore so later runs and sibling tests see the seeded values.
   const restored = await api('PATCH', `/api/admin/loyalty/tiers/${silver.id}`, {
@@ -634,4 +693,75 @@ test('cancelled orders do not refund redeemed points', async () => {
 
   const summary = await api('GET', '/api/loyalty', { token });
   assert.equal((summary.body.data as { balance: number }).balance, 100, 'no refund on cancel');
+});
+
+test('effective free shipping picks lowest threshold between SiteSetting and tier on discountedSubtotal', async () => {
+  const { resolveEffectiveShipping } = await import('./loyalty.service.js');
+  const { SiteSettingModel } = await import('../../models/SiteSetting.js');
+  const token = await login('loyal-preview@test.dev');
+
+  // Unit check: store 200k vs GOLD 300k → picks store 200k.
+  const storeWins = resolveEffectiveShipping({
+    discountedSubtotal: 250_000,
+    defaultShippingFee: 25_000,
+    siteFreeShippingThreshold: 200_000,
+    tier: { freeShippingThreshold: 300_000 } as never,
+  });
+  assert.equal(storeWins.shippingFee, 0);
+  assert.equal(storeWins.effectiveThreshold, 200_000);
+  assert.equal(storeWins.freeShippingSource, 'store');
+
+  // Unit check: store 500k vs GOLD 300k → picks tier 300k.
+  const tierWins = resolveEffectiveShipping({
+    discountedSubtotal: 350_000,
+    defaultShippingFee: 25_000,
+    siteFreeShippingThreshold: 500_000,
+    tier: { freeShippingThreshold: 300_000 } as never,
+  });
+  assert.equal(tierWins.shippingFee, 0);
+  assert.equal(tierWins.effectiveThreshold, 300_000);
+  assert.equal(tierWins.freeShippingSource, 'tier');
+
+  // Integration check via preview: SiteSetting threshold 250k applies to BRONZE (null).
+  await SiteSettingModel.updateOne(
+    {},
+    { $set: { defaultShippingFee: 25_000, freeShippingThreshold: 250_000 } },
+    { upsert: true },
+  ).exec();
+
+  const preview = await api('POST', '/api/orders/preview', { token, body: { pointsToRedeem: 0 } });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  const data = preview.body.data as {
+    totals: { shippingFee: number };
+    loyalty: { freeShippingThreshold: number | null; freeShippingApplied: boolean; freeShippingSource: string | null };
+  };
+  assert.equal(data.totals.shippingFee, 0);
+  assert.equal(data.loyalty.freeShippingThreshold, 250_000);
+  assert.equal(data.loyalty.freeShippingApplied, true);
+  assert.equal(data.loyalty.freeShippingSource, 'store');
+
+  await SiteSettingModel.deleteMany({}).exec();
+});
+
+test('aggregatePoints excludes kind=refund from lifetimeEarned', async () => {
+  const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
+  const { aggregatePoints } = await import('./loyalty.service.js');
+  const id = await userId('loyal-poor@test.dev');
+  const before = await aggregatePoints(id);
+
+  // Simulate a Story 5.4 refund row directly in collection to verify exclusion.
+  await LoyaltyLedgerEntryModel.collection.insertOne({
+    userId: (await import('mongoose')).Types.ObjectId.createFromHexString(id),
+    kind: 'refund',
+    delta: 400,
+    balanceAfter: before.balance + 400,
+    orderNo: 'ORD-REFUND-TEST',
+    reason: 'Hoàn điểm test',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+
+  const after = await aggregatePoints(id);
+  assert.equal(after.balance, before.balance + 400);
+  assert.equal(after.lifetimeEarned, before.lifetimeEarned, 'refund must not inflate lifetimeEarned');
 });

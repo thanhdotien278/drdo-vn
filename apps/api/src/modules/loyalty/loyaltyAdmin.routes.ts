@@ -33,7 +33,7 @@ loyaltyAdminRouter.get(
 loyaltyAdminRouter.patch(
   '/loyalty/tiers/:id',
   asyncHandler(async (req, res) => {
-    res.json({ data: await updateMembershipTier(req.params.id, req.body) });
+    res.json({ data: await updateMembershipTier(req.params.id, req.body, actor(req)) });
   }),
 );
 

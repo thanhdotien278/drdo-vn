@@ -2,6 +2,17 @@ import { useState, type FormEvent } from 'react';
 import { fetchAdminLoyaltyTiers, updateAdminLoyaltyTier } from '../../api/admin';
 import { ApiRequestError } from '../../api/client';
 import { StateBlock } from '../../components/StateBlock';
+import {
+  Badge,
+  Button,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import type { MembershipTier } from '../../types/loyalty';
 import { formatVnd } from '../../utils/format';
@@ -31,7 +42,7 @@ function describeFreeShipping(tier: MembershipTier): string {
   return `Đơn từ ${formatVnd(tier.freeShippingThreshold)}`;
 }
 
-/** Epic 8 — admin membership tier configuration (thresholds, multipliers, free shipping). */
+/** Epic 8 / Story 5.3 — admin membership tier configuration (thresholds, multipliers, free shipping). */
 export function AdminLoyaltyTiersPage() {
   const tiers = useAsync<MembershipTier[]>(
     async () => (await fetchAdminLoyaltyTiers()).data,
@@ -73,98 +84,94 @@ export function AdminLoyaltyTiersPage() {
   }
 
   return (
-    <div className="page admin-page">
-      <div className="admin-page__header">
-        <h1>Hạng thành viên</h1>
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <h1 className="font-serif text-3xl text-forest-deep">Hạng thành viên</h1>
+        <p className="text-sm text-text-muted">
+          Ngưỡng điểm tích lũy quyết định hạng; hạng chỉ tăng, không giảm. Phí ship miễn phí tính
+          trên tạm tính sau giảm giá, trước khi trừ điểm.
+        </p>
       </div>
-      <p className="muted">
-        Ngưỡng điểm tích lũy quyết định hạng; hạng chỉ tăng, không giảm. Phí ship miễn phí tính trên
-        tạm tính sau giảm giá, trước khi trừ điểm.
-      </p>
 
       {actionError ? (
-        <p className="error-text" role="alert">
+        <p className="rounded-[10px] border border-sale/30 bg-sale/10 px-4 py-2.5 text-sm text-sale" role="alert">
           {actionError}
         </p>
       ) : null}
 
       {editing && form ? (
-        <form className="admin-panel" onSubmit={handleSubmit}>
-          <h2>Sửa hạng {editing.code}</h2>
-          <div className="form-grid">
-            <div className="form-field">
-              <label htmlFor="tier-name">Tên hiển thị</label>
+        <form
+          className="space-y-4 rounded-[14px] border border-border bg-surface p-5"
+          onSubmit={handleSubmit}
+        >
+          <h2 className="font-serif text-xl text-forest-deep">Sửa hạng {editing.code}</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              id="tier-name"
+              label="Tên hiển thị"
+              value={form.name}
+              maxLength={120}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              required
+            />
+            <Input
+              id="tier-floor"
+              label="Điểm tích lũy tối thiểu"
+              type="number"
+              min={0}
+              step={1}
+              value={form.minLifetimePoints}
+              onChange={(event) => setForm({ ...form, minLifetimePoints: event.target.value })}
+              required
+            />
+            <Input
+              id="tier-multiplier"
+              label="Hệ số tích điểm"
+              type="number"
+              min={0}
+              step={0.05}
+              value={form.earnMultiplier}
+              onChange={(event) => setForm({ ...form, earnMultiplier: event.target.value })}
+              required
+            />
+            <Input
+              id="tier-shipping"
+              label="Ngưỡng freeship (để trống = không; 0 = mọi đơn)"
+              type="number"
+              min={0}
+              step={1000}
+              value={form.freeShippingThreshold}
+              onChange={(event) =>
+                setForm({ ...form, freeShippingThreshold: event.target.value })
+              }
+            />
+            <div className="flex items-center gap-2 pt-1 sm:col-span-2">
               <input
-                id="tier-name"
-                value={form.name}
-                maxLength={120}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-                required
+                id="tier-active"
+                type="checkbox"
+                className="h-4 w-4 rounded border-border accent-forest"
+                checked={form.isActive}
+                onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
               />
-            </div>
-            <div className="form-field">
-              <label htmlFor="tier-floor">Điểm tích lũy tối thiểu</label>
-              <input
-                id="tier-floor"
-                type="number"
-                min={0}
-                step={1}
-                value={form.minLifetimePoints}
-                onChange={(event) => setForm({ ...form, minLifetimePoints: event.target.value })}
-                required
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="tier-multiplier">Hệ số tích điểm</label>
-              <input
-                id="tier-multiplier"
-                type="number"
-                min={0}
-                step={0.05}
-                value={form.earnMultiplier}
-                onChange={(event) => setForm({ ...form, earnMultiplier: event.target.value })}
-                required
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="tier-shipping">Ngưỡng freeship (để trống = không; 0 = mọi đơn)</label>
-              <input
-                id="tier-shipping"
-                type="number"
-                min={0}
-                step={1000}
-                value={form.freeShippingThreshold}
-                onChange={(event) =>
-                  setForm({ ...form, freeShippingThreshold: event.target.value })
-                }
-              />
-            </div>
-            <div className="form-field">
-              <label className="checkbox" htmlFor="tier-active">
-                <input
-                  id="tier-active"
-                  type="checkbox"
-                  checked={form.isActive}
-                  onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
-                />
+              <label htmlFor="tier-active" className="text-sm font-medium text-forest-deep">
                 Đang áp dụng
               </label>
             </div>
           </div>
-          <div className="admin-form__actions">
-            <button type="submit" className="button button--primary" disabled={submitting}>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? 'Đang lưu…' : 'Lưu hạng'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="link-button"
+              variant="ghost"
               onClick={() => {
                 setEditing(null);
                 setForm(null);
               }}
             >
               Hủy
-            </button>
+            </Button>
           </div>
         </form>
       ) : null}
@@ -179,46 +186,42 @@ export function AdminLoyaltyTiersPage() {
           onAction={tiers.reload}
         />
       ) : (
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Mã</th>
-              <th>Tên</th>
-              <th>Điểm tối thiểu</th>
-              <th>Hệ số</th>
-              <th>Freeship</th>
-              <th>Trạng thái</th>
-              <th>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Mã</TableHead>
+              <TableHead>Tên</TableHead>
+              <TableHead>Điểm tối thiểu</TableHead>
+              <TableHead>Hệ số</TableHead>
+              <TableHead>Freeship</TableHead>
+              <TableHead>Trạng thái</TableHead>
+              <TableHead>Thao tác</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {(tiers.data ?? []).map((tier) => (
-              <tr key={tier.id}>
-                <td>
-                  <strong>{tier.code}</strong>
-                </td>
-                <td>{tier.name}</td>
-                <td>{tier.minLifetimePoints.toLocaleString('vi-VN')}</td>
-                <td>×{tier.earnMultiplier}</td>
-                <td>{describeFreeShipping(tier)}</td>
-                <td>
+              <TableRow key={tier.id}>
+                <TableCell className="font-semibold">{tier.code}</TableCell>
+                <TableCell>{tier.name}</TableCell>
+                <TableCell>{tier.minLifetimePoints.toLocaleString('vi-VN')}</TableCell>
+                <TableCell>×{tier.earnMultiplier}</TableCell>
+                <TableCell>{describeFreeShipping(tier)}</TableCell>
+                <TableCell>
                   {tier.isActive ? (
-                    <span className="status status--delivered">Đang áp dụng</span>
+                    <Badge variant="sage">Đang áp dụng</Badge>
                   ) : (
-                    <span className="status status--pending">Đang tắt</span>
+                    <Badge variant="default">Đang tắt</Badge>
                   )}
-                </td>
-                <td>
-                  <div className="admin-table__actions">
-                    <button type="button" className="link-button" onClick={() => openEdit(tier)}>
-                      Sửa
-                    </button>
-                  </div>
-                </td>
-              </tr>
+                </TableCell>
+                <TableCell>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(tier)}>
+                    Sửa
+                  </Button>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </div>
   );

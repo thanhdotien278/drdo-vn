@@ -136,6 +136,7 @@ export interface OrderPreviewLoyalty {
   earnMultiplier: number;
   freeShippingThreshold: number | null;
   freeShippingApplied: boolean;
+  freeShippingSource?: 'tier' | 'store' | null;
   maxRedeemablePoints: number;
   pointsToRedeem: number;
 }
