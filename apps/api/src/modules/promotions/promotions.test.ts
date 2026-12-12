@@ -735,3 +735,176 @@ test('admin usage view exposes counts and per-coupon redemptions', async () => {
   const cancelRows = cancelList.body.data as Array<{ status: string }>;
   assert.equal(cancelRows[0].status, 'released');
 });
+
+test('Story 5.2 AC-1: Guest applies public coupon on preview & checkout, and is rejected on tier/per-customer coupons', async () => {
+  const guestItems = [{ productId: products.x300.id, qty: 1 }];
+
+  const okPrev = await api('POST', '/api/orders/preview', {
+    body: { items: guestItems, couponCode: 'cap10' },
+  });
+  assert.equal(okPrev.status, 200, JSON.stringify(okPrev.body));
+  const okTotals = (okPrev.body.data as { totals: { discountAmount: number; couponRef: { code: string } | null } }).totals;
+  assert.equal(okTotals.discountAmount, 30_000);
+  assert.equal(okTotals.couponRef?.code, 'CAP10');
+
+  const tierBlocked = await api('POST', '/api/orders/preview', {
+    body: { items: guestItems, couponCode: 'GOLD15' },
+  });
+  assert.equal(tierBlocked.status, 400);
+  assert.equal(errorCode(tierBlocked.body), 'COUPON_TIER_INELIGIBLE');
+
+  const customerLimitBlocked = await api('POST', '/api/orders/preview', {
+    body: { items: guestItems, couponCode: 'ONCEME' },
+  });
+  assert.equal(customerLimitBlocked.status, 400);
+  assert.equal(errorCode(customerLimitBlocked.body), 'COUPON_CUSTOMER_LIMIT_REACHED');
+
+  const checkoutRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      shipping: SHIPPING,
+      items: guestItems,
+      couponCode: 'CAP10',
+    },
+  });
+  assert.equal(checkoutRes.status, 201, JSON.stringify(checkoutRes.body));
+  const order = checkoutRes.body.data as {
+    orderNo: string;
+    totals: { discountAmount: number; couponRef: { code: string } | null };
+  };
+  assert.equal(order.totals.discountAmount, 30_000);
+  assert.equal(order.totals.couponRef?.code, 'CAP10');
+
+  const redemption = await redemptionFor(order.orderNo);
+  assert.ok(redemption, 'guest checkout creates a CouponRedemption');
+  assert.equal(redemption!.userId, null);
+  assert.equal(redemption!.status, 'applied');
+});
+
+test('Story 5.2 AC-2: Multi-variant order computes discount base only on matching scoped lines', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { BrandModel } = await import('../../models/Brand.js');
+  const { CategoryModel } = await import('../../models/Category.js');
+
+  const brandX = await BrandModel.findOne({ slug: 'promo-brand-x' }).exec();
+  const category = await CategoryModel.findOne({ slug: 'promo-cat' }).exec();
+  assert.ok(brandX && category);
+
+  const multiVarProduct = await ProductModel.create({
+    name: 'Serum Multi Variant',
+    slug: 'serum-multi-variant',
+    sku: 'SMV-BASE',
+    price: 150_000,
+    stockOnHand: 100,
+    category: category._id,
+    brand: brandX._id,
+    isActive: true,
+    variants: [
+      {
+        label: '30ml',
+        sku: 'SMV-30',
+        price: 150_000,
+        salePrice: 120_000,
+        stockOnHand: 50,
+        isActive: true,
+        isDefault: true,
+      },
+      {
+        label: '50ml',
+        sku: 'SMV-50',
+        price: 200_000,
+        salePrice: null,
+        stockOnHand: 50,
+        isActive: true,
+        isDefault: false,
+      },
+    ],
+  });
+
+  const v1Id = String(multiVarProduct.variants[0]._id);
+  const v2Id = String(multiVarProduct.variants[1]._id);
+
+  // 120_000*1 + 200_000*2 = 520_000 (brandX, in scope) + 250_000 (brandY, out of scope)
+  // BRAND20 = 20% of 520_000 = 104_000.
+  const prev = await api('POST', '/api/orders/preview', {
+    body: {
+      items: [
+        { productId: String(multiVarProduct._id), variantId: v1Id, qty: 1 },
+        { productId: String(multiVarProduct._id), variantId: v2Id, qty: 2 },
+        { productId: products.y250.id, qty: 1 },
+      ],
+      couponCode: 'BRAND20',
+    },
+  });
+  assert.equal(prev.status, 200, JSON.stringify(prev.body));
+  const totals = (
+    prev.body.data as {
+      totals: { subtotal: number; discountAmount: number; grandTotal: number };
+    }
+  ).totals;
+  assert.equal(totals.subtotal, 770_000);
+  assert.equal(totals.discountAmount, 104_000);
+});
+
+test('Story 5.2 AC-3: Guest self-cancel and Customer self-cancel release coupon idempotently', async () => {
+  const guestItems = [{ productId: products.x300.id, qty: 1 }];
+
+  // 1. Guest uses ONCE1, then self-cancels via /api/orders/lookup/cancel
+  const guestOrderRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      shipping: SHIPPING,
+      items: guestItems,
+      couponCode: 'ONCE1',
+    },
+  });
+  assert.equal(guestOrderRes.status, 201, JSON.stringify(guestOrderRes.body));
+  const guestOrder = guestOrderRes.body.data as { orderNo: string };
+
+  const blockedAfterGuest = await api('POST', '/api/orders/preview', {
+    body: { items: guestItems, couponCode: 'ONCE1' },
+  });
+  assert.equal(blockedAfterGuest.status, 400);
+  assert.equal(errorCode(blockedAfterGuest.body), 'COUPON_USAGE_LIMIT_REACHED');
+
+  const guestCancelRes = await api('POST', '/api/orders/lookup/cancel', {
+    body: {
+      orderNo: guestOrder.orderNo,
+      shippingPhone: SHIPPING.phone,
+      reason: 'Guest đổi ý',
+    },
+  });
+  assert.equal(guestCancelRes.status, 200, JSON.stringify(guestCancelRes.body));
+  const guestRedemption = await redemptionFor(guestOrder.orderNo);
+  assert.equal(guestRedemption?.status, 'released');
+  assert.ok(guestRedemption?.releasedAt);
+
+  // Replay lookup cancel is rejected, redemption remains released
+  const replayCancel = await api('POST', '/api/orders/lookup/cancel', {
+    body: { orderNo: guestOrder.orderNo, shippingPhone: SHIPPING.phone },
+  });
+  assert.equal(replayCancel.status, 400);
+
+  // 2. Customer uses freed ONCE1, then self-cancels via /api/orders/:orderNo/cancel
+  const custToken = await login('promo-a@test.dev');
+  await clearCart(custToken);
+  await addToCart(custToken, products.x300.id, 1);
+  const custOrderRes = await checkoutOrder(custToken, { couponCode: 'ONCE1' });
+  assert.equal(custOrderRes.status, 201, JSON.stringify(custOrderRes.body));
+  const custOrder = custOrderRes.body.data as { orderNo: string };
+
+  const custCancelRes = await api('POST', `/api/orders/${custOrder.orderNo}/cancel`, {
+    token: custToken,
+    body: { reason: 'Customer đổi ý' },
+  });
+  assert.equal(custCancelRes.status, 200, JSON.stringify(custCancelRes.body));
+  const custRedemption = await redemptionFor(custOrder.orderNo);
+  assert.equal(custRedemption?.status, 'released');
+  assert.ok(custRedemption?.releasedAt);
+
+  // ONCE1 is available again
+  const freedAgain = await api('POST', '/api/orders/preview', {
+    body: { items: guestItems, couponCode: 'ONCE1' },
+  });
+  assert.equal(freedAgain.status, 200, JSON.stringify(freedAgain.body));
+});

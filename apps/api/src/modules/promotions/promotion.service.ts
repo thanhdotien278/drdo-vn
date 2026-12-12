@@ -650,7 +650,7 @@ export function computeDiscount(
 
 export interface ResolveCouponInput {
   code: string;
-  userId: Types.ObjectId | string;
+  userId: Types.ObjectId | string | null;
   /** Cart/order lines with server-side line totals. */
   lines: ReadonlyArray<{ productId: Types.ObjectId; lineTotal: number }>;
   /** Products behind the lines, for category/brand scope matching. */
@@ -726,6 +726,13 @@ export async function resolveCoupon(input: ResolveCouponInput): Promise<Resolved
     }
   }
   if (coupon.usageLimitPerCustomer != null) {
+    if (input.userId == null) {
+      throw new ApiError(
+        400,
+        'COUPON_CUSTOMER_LIMIT_REACHED',
+        'Vui lòng đăng nhập để sử dụng mã giới hạn lượt mỗi khách',
+      );
+    }
     const used = await CouponRedemptionModel.countDocuments({
       couponId: coupon._id,
       userId: input.userId,

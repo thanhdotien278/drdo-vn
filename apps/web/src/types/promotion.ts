@@ -38,7 +38,7 @@ export interface CouponRedemption {
   promotionId: string;
   orderId: string;
   orderNo: string;
-  userId: string;
+  userId: string | null;
   code: string;
   discountAmount: number;
   status: 'applied' | 'released';

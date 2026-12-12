@@ -17,7 +17,7 @@ const couponRedemptionSchema = new Schema(
     promotionId: { type: Schema.Types.ObjectId, ref: 'Promotion', required: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true, unique: true },
     orderNo: { type: String, required: true, trim: true },
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null, index: true },
     code: { type: String, required: true, trim: true },
     discountAmount: { type: Number, required: true, min: 0 },
     status: {

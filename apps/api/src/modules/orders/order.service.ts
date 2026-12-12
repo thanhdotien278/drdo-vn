@@ -325,7 +325,7 @@ async function reserveOrderStock(lines: OrderLine[]): Promise<void> {
 async function writeCouponRedemption(
   applied: ResolvedCoupon,
   order: OrderDocument,
-  userId: string,
+  userId: string | null,
 ): Promise<void> {
   await CouponRedemptionModel.create({
     couponId: applied.coupon._id,
@@ -386,9 +386,6 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
   if (!user && data.pointsToRedeem > 0) {
     throw ApiError.badRequest('Khách vãng lai không thể đổi điểm thưởng');
   }
-  if (!user && data.couponCode) {
-    throw ApiError.badRequest('Vui lòng đăng nhập để sử dụng mã giảm giá');
-  }
 
   let cartId: Types.ObjectId | null = null;
   let rawItems: Array<{
@@ -420,27 +417,27 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
   const settings = await getShopSettings();
 
   let loyaltyTierCode: string | null = null;
-  let applied: ResolvedCoupon | null = null;
   let tier: MembershipTierDocument | null = null;
 
   if (user) {
     const loyaltyAccount = await getOrCreateAccount(user.id);
     loyaltyTierCode = loyaltyAccount.tierCode;
-    applied = data.couponCode
-      ? await resolveCoupon({
-          code: data.couponCode,
-          userId: user.id,
-          lines,
-          products,
-          tierCode: loyaltyAccount.tierCode,
-        })
-      : null;
     tier = await getActiveTierByCode(loyaltyAccount.tierCode);
     if (data.pointsToRedeem > 0) {
       const { balance } = await aggregatePoints(user.id);
       validateRedemption(data.pointsToRedeem, subtotal, balance);
     }
   }
+
+  const applied = data.couponCode
+    ? await resolveCoupon({
+        code: data.couponCode,
+        userId: user ? user.id : null,
+        lines,
+        products,
+        tierCode: loyaltyTierCode,
+      })
+    : null;
 
   const discountAmount = applied?.discountAmount ?? 0;
   const shippingFee = computeShippingFee(subtotal - discountAmount, settings, tier);
@@ -499,8 +496,8 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     // Epic 9 — one `applied` redemption per order; the unique orderId index
     // makes a second coupon on the same order impossible, and
     // `undoOrderWrites` removes it if anything below fails.
-    if (user && applied) {
-      await writeCouponRedemption(applied, order!, user.id);
+    if (applied) {
+      await writeCouponRedemption(applied, order!, user ? user.id : null);
     }
     await recordAudit({
       actor: user
@@ -572,9 +569,6 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
   if (!user && data.pointsToRedeem > 0) {
     throw ApiError.badRequest('Khách vãng lai không thể đổi điểm thưởng');
   }
-  if (!user && data.couponCode) {
-    throw ApiError.badRequest('Vui lòng đăng nhập để sử dụng mã giảm giá');
-  }
 
   const rawItems: Array<{
     productId: Types.ObjectId | string;
@@ -591,13 +585,23 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
   const settings = await getShopSettings();
 
   if (!user) {
-    const shippingFee = computeShippingFee(subtotal, settings, null);
+    const applied = data.couponCode
+      ? await resolveCoupon({
+          code: data.couponCode,
+          userId: null,
+          lines,
+          products,
+          tierCode: null,
+        })
+      : null;
+    const discountAmount = applied?.discountAmount ?? 0;
+    const shippingFee = computeShippingFee(subtotal - discountAmount, settings, null);
     return {
       itemCount: lines.reduce((sum, item) => sum + item.qty, 0),
       totals: computeOrderTotals({
         lineItems: lines,
-        discountAmount: 0,
-        couponRef: null,
+        discountAmount,
+        couponRef: applied?.snapshot ?? null,
         shippingFee,
         pointsRedeemed: 0,
       }),

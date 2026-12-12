@@ -142,10 +142,17 @@ export function CheckoutPage() {
     setCouponError(null);
     setApplyingCoupon(true);
     try {
-      const { data } = await previewOrder({
-        pointsToRedeem: appliedPoints,
-        couponCode: code || undefined,
-      });
+      const { data } = await previewOrder(
+        isGuest
+          ? {
+              items: guestItemsPayload,
+              couponCode: code || undefined,
+            }
+          : {
+              pointsToRedeem: appliedPoints,
+              couponCode: code || undefined,
+            },
+      );
       setPreviewOverride(data);
       setAppliedCoupon(data.totals.couponRef?.code ?? null);
       return true;
@@ -188,7 +195,7 @@ export function CheckoutPage() {
     // Same dirty-input rule as points: a typed-but-unapplied code is sent and
     // strictly validated by the server rather than silently dropped.
     const submittedCoupon =
-      isCustomer && couponInput.trim() !== '' ? couponInput.trim() : appliedCoupon;
+      couponInput.trim() !== '' ? couponInput.trim() : appliedCoupon;
     setSubmitting(true);
     try {
       const { data: order } = await createOrder(
@@ -198,6 +205,7 @@ export function CheckoutPage() {
               shipping,
               contactEmail: contactEmail.trim() || undefined,
               notesCustomer: notes.trim() || undefined,
+              couponCode: submittedCoupon ?? undefined,
               items: guestItemsPayload,
             }
           : {
@@ -232,11 +240,18 @@ export function CheckoutPage() {
       setError(err instanceof ApiRequestError ? err.message : 'Không đặt được đơn hàng. Vui lòng thử lại.');
       await refresh();
       // Re-run the preview so totals/loyalty reflect the post-failure state.
-      if (isCustomer && (submittedPoints > 0 || submittedCoupon)) {
-        const { data } = await previewOrder({
-          pointsToRedeem: submittedPoints,
-          couponCode: submittedCoupon ?? undefined,
-        }).catch(() => ({ data: null }));
+      if ((isCustomer && submittedPoints > 0) || submittedCoupon) {
+        const { data } = await previewOrder(
+          isGuest
+            ? {
+                items: guestItemsPayload,
+                couponCode: submittedCoupon ?? undefined,
+              }
+            : {
+                pointsToRedeem: submittedPoints,
+                couponCode: submittedCoupon ?? undefined,
+              },
+        ).catch(() => ({ data: null }));
         if (data) {
           setPreviewOverride(data);
           setAppliedCoupon(data.totals.couponRef?.code ?? null);
@@ -487,55 +502,49 @@ export function CheckoutPage() {
 
           <section className="checkout-panel" aria-labelledby="coupon-heading">
             <h2 id="coupon-heading">Mã giảm giá</h2>
-            {isGuest ? (
-              <p className="muted">Đăng nhập để sử dụng mã giảm giá.</p>
-            ) : (
-              <>
-                <div className="form-field">
-                  <label htmlFor="coupon-code">Nhập mã giảm giá</label>
-                  <input
-                    id="coupon-code"
-                    value={couponInput}
-                    maxLength={50}
-                    placeholder="Ví dụ: DRDO10"
-                    onChange={(event) => setCouponInput(event.target.value)}
-                  />
-                </div>
-                <div className="admin-form__actions">
-                  <button
-                    type="button"
-                    className="button button--outline"
-                    disabled={applyingCoupon || applyingPoints}
-                    onClick={handleApplyCoupon}
-                  >
-                    {applyingCoupon ? 'Đang áp dụng…' : 'Áp dụng mã'}
-                  </button>
-                  {appliedCoupon ? (
-                    <button
-                      type="button"
-                      className="link-button"
-                      disabled={applyingCoupon || applyingPoints}
-                      onClick={() => {
-                        // Clear the input only once the removal preview
-                        // succeeded — a failed removal must not leave a ghost
-                        // coupon that resubmits.
-                        void applyCoupon('').then((ok) => {
-                          if (ok) setCouponInput('');
-                        });
-                      }}
-                    >
-                      Gỡ mã
-                    </button>
-                  ) : null}
-                </div>
-                {couponError ? (
-                  <p className="error-text" role="alert">
-                    {couponError}
-                  </p>
-                ) : null}
-                {appliedCoupon ? <p className="muted">Đang dùng mã {appliedCoupon}.</p> : null}
-              </>
-            )}
+            <div className="form-field">
+              <label htmlFor="coupon-code">Nhập mã giảm giá</label>
+              <input
+                id="coupon-code"
+                value={couponInput}
+                maxLength={50}
+                placeholder="Ví dụ: DRDO10"
+                onChange={(event) => setCouponInput(event.target.value)}
+              />
+            </div>
+            <div className="admin-form__actions">
+              <button
+                type="button"
+                className="button button--outline"
+                disabled={applyingCoupon || applyingPoints}
+                onClick={handleApplyCoupon}
+              >
+                {applyingCoupon ? 'Đang áp dụng…' : 'Áp dụng mã'}
+              </button>
+              {appliedCoupon ? (
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={applyingCoupon || applyingPoints}
+                  onClick={() => {
+                    // Clear the input only once the removal preview
+                    // succeeded — a failed removal must not leave a ghost
+                    // coupon that resubmits.
+                    void applyCoupon('').then((ok) => {
+                      if (ok) setCouponInput('');
+                    });
+                  }}
+                >
+                  Gỡ mã
+                </button>
+              ) : null}
+            </div>
+            {couponError ? (
+              <p className="error-text" role="alert">
+                {couponError}
+              </p>
+            ) : null}
+            {appliedCoupon ? <p className="muted">Đang dùng mã {appliedCoupon}.</p> : null}
           </section>
 
           <section className="checkout-panel" aria-labelledby="loyalty-heading">

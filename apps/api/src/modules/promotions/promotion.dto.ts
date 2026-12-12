@@ -42,7 +42,7 @@ export interface CouponRedemptionDto {
   promotionId: string;
   orderId: string;
   orderNo: string;
-  userId: string;
+  userId: string | null;
   code: string;
   discountAmount: number;
   status: 'applied' | 'released';
@@ -99,7 +99,7 @@ export function toCouponRedemptionDto(redemption: CouponRedemptionDocument): Cou
     promotionId: String(redemption.promotionId),
     orderId: String(redemption.orderId),
     orderNo: redemption.orderNo,
-    userId: String(redemption.userId),
+    userId: redemption.userId ? String(redemption.userId) : null,
     code: redemption.code,
     discountAmount: redemption.discountAmount,
     status: redemption.status,
