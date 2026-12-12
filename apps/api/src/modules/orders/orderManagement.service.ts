@@ -114,6 +114,8 @@ const statusUpdateSchema = z.object({
   status: z.enum(ORDER_STATUSES),
   reason: z.string().trim().max(500).optional(),
   note: z.string().trim().max(500).optional(),
+  carrierName: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
+  trackingCode: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
 });
 
 const paymentUpdateSchema = z.object({
@@ -209,9 +211,15 @@ export async function transitionOrderStatus(
     });
   }
 
+  const updateSet: Record<string, unknown> = { orderStatus: toStatus };
+  if (toStatus === 'shipped') {
+    if (data.carrierName !== undefined) updateSet.carrierName = data.carrierName;
+    if (data.trackingCode !== undefined) updateSet.trackingCode = data.trackingCode;
+  }
+
   const moved = await OrderModel.updateOne(
     { _id: order._id, orderStatus: fromStatus },
-    { $set: { orderStatus: toStatus } },
+    { $set: updateSet },
   ).exec();
   if (moved.modifiedCount !== 1) {
     throw new ApiError(409, 'ORDER_STATE_CHANGED', 'Đơn hàng vừa được cập nhật bởi người khác', {
@@ -221,11 +229,24 @@ export async function transitionOrderStatus(
   }
 
   if (toStatus === 'shipped') {
-    await consumeOrderReservation(order._id);
+    try {
+      await consumeOrderReservation(order._id);
+    } catch (error) {
+      const revertSet: Record<string, unknown> = { orderStatus: fromStatus };
+      if (data.carrierName !== undefined) revertSet.carrierName = order.carrierName ?? '';
+      if (data.trackingCode !== undefined) revertSet.trackingCode = order.trackingCode ?? '';
+      await OrderModel.updateOne(
+        { _id: order._id, orderStatus: toStatus },
+        { $set: revertSet },
+      ).exec();
+      throw error;
+    }
     // Epic 8 — loyalty accrual runs once per order at shipment. Errors
     // propagate like the inventory side-effect (status already committed);
     // a duplicate-key replay is a silent no-op inside accrueForOrder.
-    await accrueForOrder(order, actor);
+    if (order.userId) {
+      await accrueForOrder(order, actor);
+    }
   } else if (toStatus === 'cancelled') {
     await releaseOrderReservation(order._id);
     // Epic 9 — pre-shipment cancel frees the coupon usage limits via the
@@ -240,13 +261,27 @@ export async function transitionOrderStatus(
     changedBy: actor.userId,
     reason,
   });
+
+  const previousValue: Record<string, unknown> = { orderStatus: fromStatus };
+  const nextValue: Record<string, unknown> = { orderStatus: toStatus };
+  if (toStatus === 'shipped') {
+    if (data.carrierName !== undefined) {
+      previousValue.carrierName = order.carrierName ?? '';
+      nextValue.carrierName = data.carrierName;
+    }
+    if (data.trackingCode !== undefined) {
+      previousValue.trackingCode = order.trackingCode ?? '';
+      nextValue.trackingCode = data.trackingCode;
+    }
+  }
+
   await recordAudit({
     actor,
     action: 'order.status_change',
     entityType: 'order',
     entityId: order._id,
-    previousValue: { orderStatus: fromStatus },
-    nextValue: { orderStatus: toStatus },
+    previousValue,
+    nextValue,
     note: reason,
   });
 

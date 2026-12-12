@@ -4,6 +4,7 @@ import type {
   PaymentStatus,
   StaffOrderDetail,
   StaffOrderListItem,
+  UpdateOrderStatusInput,
 } from '../types/commerce';
 import { staffOrdersApi, type StaffOrderQuery } from './staffOrders';
 
@@ -24,9 +25,9 @@ export function fetchEmployeeOrder(orderNo: string): Promise<{ data: StaffOrderD
 export function updateEmployeeOrderStatus(
   orderNo: string,
   status: OrderStatus,
-  note?: string,
+  noteOrInput?: string | UpdateOrderStatusInput,
 ): Promise<{ data: StaffOrderDetail }> {
-  return api.updateStatus(orderNo, status, note);
+  return api.updateStatus(orderNo, status, noteOrInput);
 }
 
 export function updateEmployeeOrderPayment(

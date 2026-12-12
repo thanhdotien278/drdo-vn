@@ -613,3 +613,183 @@ test('Story 4.1: employee searches by orderNo/shippingPhone, filters paymentStat
   assert.equal(employeeCallingAdmin.status, 403);
   assert.equal(errorCode(employeeCallingAdmin.body), 'FORBIDDEN');
 });
+
+test('Story 4.2: carrierName/trackingCode, variant-level inventory deduction + soldCount at shipped, variant release on cancel, and guest order', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { BrandModel } = await import('../../models/Brand.js');
+  const { CategoryModel } = await import('../../models/Category.js');
+  const { AuditLogModel } = await import('../../models/AuditLog.js');
+
+  const brand = (await BrandModel.findOne({}).exec())!;
+  const category = (await CategoryModel.findOne({}).exec())!;
+
+  const multi = await ProductModel.create({
+    name: 'Variant Cream',
+    slug: 'variant-cream',
+    sku: 'VAR-CREAM',
+    price: 250_000,
+    category: category._id,
+    brand: brand._id,
+    isActive: true,
+    variants: [
+      { sku: 'VAR-CREAM-30', label: '30ml', price: 250_000, stockOnHand: 10 },
+      { sku: 'VAR-CREAM-50', label: '50ml', price: 390_000, stockOnHand: 8 },
+    ],
+  });
+  const v30Id = String(multi.variants[0]._id);
+  const v50Id = String(multi.variants[1]._id);
+
+  // 1) Guest order for v30Id (qty 3) -> processing -> shipped with carrierName & trackingCode
+  const guestRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      items: [{ productId: String(multi._id), variantId: v30Id, qty: 3 }],
+      shipping: { ...SHIPPING, phone: '0977112233' },
+    },
+  });
+  assert.equal(guestRes.status, 201, JSON.stringify(guestRes.body));
+  const guestOrder = guestRes.body.data as { id: string; orderNo: string };
+
+  assert.equal((await setStatus(guestOrder.orderNo, 'processing')).status, 200);
+  const shipRes = await setStatus(guestOrder.orderNo, 'shipped', {
+    carrierName: 'Giao Hàng Nhanh',
+    trackingCode: 'GHN-42001',
+    note: 'Đã bàn giao đơn vị vận chuyển',
+  });
+  assert.equal(shipRes.status, 200, JSON.stringify(shipRes.body));
+  const shipData = shipRes.body.data as {
+    orderStatus: string;
+    carrierName: string;
+    trackingCode: string;
+    inventoryState: string;
+  };
+  assert.equal(shipData.orderStatus, 'shipped');
+  assert.equal(shipData.carrierName, 'Giao Hàng Nhanh');
+  assert.equal(shipData.trackingCode, 'GHN-42001');
+  assert.equal(shipData.inventoryState, 'deducted');
+
+  // Verify variant-level stock & soldCount updated once; sibling variant untouched
+  const afterShip = (await ProductModel.findById(multi._id).exec())!;
+  const v30AfterShip = afterShip.variants.find((v) => String(v._id) === v30Id)!;
+  const v50AfterShip = afterShip.variants.find((v) => String(v._id) === v50Id)!;
+  assert.equal(v30AfterShip.stockOnHand, 7);
+  assert.equal(v30AfterShip.stockReserved, 0);
+  assert.equal(v30AfterShip.availableStock, 7);
+  assert.equal(v50AfterShip.stockOnHand, 8);
+  assert.equal(v50AfterShip.stockReserved, 0);
+  assert.equal(afterShip.soldCount, 3);
+
+  // Verify public lookup exposes carrierName & trackingCode
+  const lookupRes = await api('POST', '/api/orders/lookup', {
+    body: { orderNo: guestOrder.orderNo, shippingPhone: '0977112233' },
+  });
+  assert.equal(lookupRes.status, 200);
+  const lookupData = lookupRes.body.data as { carrierName: string; trackingCode: string };
+  assert.equal(lookupData.carrierName, 'Giao Hàng Nhanh');
+  assert.equal(lookupData.trackingCode, 'GHN-42001');
+
+  // Verify AuditLog.nextValue includes carrierName & trackingCode
+  const shipAudit = await AuditLogModel.findOne({
+    entityType: 'order',
+    entityId: guestOrder.id,
+    action: 'order.status_change',
+    'nextValue.orderStatus': 'shipped',
+  }).exec();
+  assert.ok(shipAudit);
+  assert.deepEqual(shipAudit!.nextValue, {
+    orderStatus: 'shipped',
+    carrierName: 'Giao Hàng Nhanh',
+    trackingCode: 'GHN-42001',
+  });
+
+  // 2) Member order for v50Id (qty 2) -> processing -> cancelled releases variant reservation
+  const addRes = await api('POST', '/api/cart/items', {
+    token: customerToken,
+    body: { productId: String(multi._id), variantId: v50Id, qty: 2 },
+  });
+  assert.equal(addRes.status, 201);
+  const memberRes = await api('POST', '/api/orders', {
+    token: customerToken,
+    body: { paymentMethod: 'cod', shipping: SHIPPING },
+  });
+  assert.equal(memberRes.status, 201);
+  const memberOrder = memberRes.body.data as { id: string; orderNo: string };
+
+  assert.equal((await setStatus(memberOrder.orderNo, 'processing')).status, 200);
+  const cancelRes = await setStatus(memberOrder.orderNo, 'cancelled', { reason: 'Hết bao bì' });
+  assert.equal(cancelRes.status, 200);
+  assert.equal((cancelRes.body.data as { inventoryState: string }).inventoryState, 'released');
+
+  const afterCancel = (await ProductModel.findById(multi._id).exec())!;
+  const v50AfterCancel = afterCancel.variants.find((v) => String(v._id) === v50Id)!;
+  assert.equal(v50AfterCancel.stockOnHand, 8);
+  assert.equal(v50AfterCancel.stockReserved, 0);
+  assert.equal(v50AfterCancel.availableStock, 8);
+  assert.equal(afterCancel.soldCount, 3, 'cancelled order must not increase soldCount');
+
+  // 3) Replay consumeOrderReservation is a no-op and does not double-increment soldCount
+  const { consumeOrderReservation } = await import('./inventory.js');
+  assert.equal(await consumeOrderReservation(guestOrder.id), false);
+  const afterReplay = (await ProductModel.findById(multi._id).exec())!;
+  assert.equal(afterReplay.soldCount, 3);
+
+  // 4) Whitespace-only carrierName/trackingCode is stripped and not written to AuditLog
+  const blankShipOrder = await createOrder(1);
+  assert.equal((await setStatus(blankShipOrder.orderNo, 'processing')).status, 200);
+  const blankShipRes = await setStatus(blankShipOrder.orderNo, 'shipped', {
+    carrierName: '   ',
+    trackingCode: '   ',
+  });
+  assert.equal(blankShipRes.status, 200);
+  const blankShipAudit = await AuditLogModel.findOne({
+    entityType: 'order',
+    entityId: blankShipOrder.id,
+    action: 'order.status_change',
+    'nextValue.orderStatus': 'shipped',
+  }).exec();
+  assert.deepEqual(blankShipAudit!.nextValue, { orderStatus: 'shipped' });
+
+  // 5) Multi-item INVENTORY_CONFLICT rolls back partial deduction and orderStatus
+  const conflictOrderRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      items: [
+        { productId: String(multi._id), variantId: v30Id, qty: 1 },
+        { productId: String(multi._id), variantId: v50Id, qty: 1 },
+      ],
+      shipping: { ...SHIPPING, phone: '0977112244' },
+    },
+  });
+  assert.equal(conflictOrderRes.status, 201);
+  const conflictOrder = conflictOrderRes.body.data as { id: string; orderNo: string };
+  assert.equal((await setStatus(conflictOrder.orderNo, 'processing')).status, 200);
+
+  // Corrupt v50Id stockOnHand below reserved to trigger INVENTORY_CONFLICT on item 2
+  await ProductModel.updateOne(
+    { _id: multi._id, 'variants._id': v50Id },
+    { $set: { 'variants.$.stockOnHand': 0 } },
+  ).exec();
+
+  const beforeConflict = (await ProductModel.findById(multi._id).exec())!;
+  const v30BeforeConflict = beforeConflict.variants.find((v) => String(v._id) === v30Id)!;
+
+  const conflictRes = await setStatus(conflictOrder.orderNo, 'shipped', {
+    carrierName: 'Viettel Post',
+    trackingCode: 'VTP-999',
+  });
+  assert.equal(conflictRes.status, 409);
+  assert.equal(errorCode(conflictRes.body), 'INVENTORY_CONFLICT');
+
+  const { OrderModel } = await import('../../models/Order.js');
+  const revertedOrder = (await OrderModel.findById(conflictOrder.id).exec())!;
+  assert.equal(revertedOrder.orderStatus, 'processing');
+  assert.equal(revertedOrder.inventoryState, 'reserved');
+  assert.equal(revertedOrder.carrierName, '');
+  assert.equal(revertedOrder.trackingCode, '');
+
+  const afterConflict = (await ProductModel.findById(multi._id).exec())!;
+  const v30AfterConflict = afterConflict.variants.find((v) => String(v._id) === v30Id)!;
+  assert.equal(v30AfterConflict.stockOnHand, v30BeforeConflict.stockOnHand);
+  assert.equal(v30AfterConflict.stockReserved, v30BeforeConflict.stockReserved);
+  assert.equal(afterConflict.soldCount, beforeConflict.soldCount);
+});

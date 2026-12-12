@@ -167,6 +167,12 @@ export interface StaffOrderDetail extends OrderDetail {
   inventoryState: InventoryState;
 }
 
+export interface UpdateOrderStatusInput {
+  note?: string;
+  carrierName?: string;
+  trackingCode?: string;
+}
+
 export interface CheckoutItemInput {
   productId: string;
   variantId?: string;

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ApiRequestError } from '../../api/client';
 import type { staffOrdersApi } from '../../api/staffOrders';
 import { StateBlock } from '../StateBlock';
+import { Dialog } from '../ui/Dialog';
 import { useAsync } from '../../hooks/useAsync';
 import type { OrderStatus, StaffOrderDetail } from '../../types/commerce';
 import { formatVnd } from '../../utils/format';
@@ -52,8 +53,17 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
     [orderNo],
   );
   const [note, setNote] = useState('');
+  const [shipDialogOpen, setShipDialogOpen] = useState(false);
+  const [carrierName, setCarrierName] = useState('');
+  const [trackingCode, setTrackingCode] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState(false);
+
+  function closeShipDialog() {
+    if (pendingAction) return;
+    setActionError(null);
+    setShipDialogOpen(false);
+  }
 
   async function runAction(action: () => Promise<unknown>) {
     setActionError(null);
@@ -61,6 +71,9 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
     try {
       await action();
       setNote('');
+      setCarrierName('');
+      setTrackingCode('');
+      setShipDialogOpen(false);
       order.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
@@ -248,6 +261,13 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
                     className={action.danger ? 'button button--danger' : 'button button--primary'}
                     disabled={pendingAction}
                     onClick={() => {
+                      if (action.status === 'shipped') {
+                        setActionError(null);
+                        setCarrierName(data.carrierName || '');
+                        setTrackingCode(data.trackingCode || '');
+                        setShipDialogOpen(true);
+                        return;
+                      }
                       if (action.confirm && !window.confirm(action.confirm)) return;
                       void runAction(() =>
                         api.updateStatus(data.orderNo, action.status, note.trim()),
@@ -287,8 +307,10 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
               </p>
             )}
             <p className="muted">
-              Vận chuyển: {data.carrierName || 'Chưa cập nhật'}
-              {data.trackingCode ? ` · Mã vận đơn: ${data.trackingCode}` : ''}
+              Đơn vị vận chuyển: <strong>{data.carrierName || 'Chưa cập nhật'}</strong>
+            </p>
+            <p className="muted">
+              Mã vận đơn: <strong>{data.trackingCode || 'Chưa cập nhật'}</strong>
             </p>
             {data.notesInternal ? <p className="muted">Nội bộ: {data.notesInternal}</p> : null}
           </section>
@@ -321,6 +343,75 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
           </section>
         </aside>
       </div>
+      <Dialog
+        open={shipDialogOpen}
+        onClose={closeShipDialog}
+        title="Giao hàng & Nhập vận đơn"
+        description={`Xác nhận chuyển đơn ${data.orderNo} sang trạng thái Đang giao hàng.`}
+        footer={
+          <>
+            <button
+              type="button"
+              className="button button--outline"
+              disabled={pendingAction}
+              onClick={closeShipDialog}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              form="ship-order-form"
+              className="button button--primary"
+              disabled={pendingAction}
+            >
+              {pendingAction ? 'Đang xử lý…' : 'Xác nhận giao hàng'}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="ship-order-form"
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void runAction(() =>
+              api.updateStatus(data.orderNo, 'shipped', {
+                note: note.trim(),
+                carrierName: carrierName.trim(),
+                trackingCode: trackingCode.trim(),
+              }),
+            );
+          }}
+        >
+          <div className="form-field">
+            <label htmlFor="ship-carrier-name">Đơn vị vận chuyển</label>
+            <input
+              id="ship-carrier-name"
+              type="text"
+              value={carrierName}
+              maxLength={120}
+              onChange={(event) => setCarrierName(event.target.value)}
+              placeholder="Ví dụ: Giao Hàng Nhanh, GHTK, Viettel Post"
+            />
+          </div>
+          <div className="form-field">
+            <label htmlFor="ship-tracking-code">Mã vận đơn</label>
+            <input
+              id="ship-tracking-code"
+              type="text"
+              value={trackingCode}
+              maxLength={120}
+              onChange={(event) => setTrackingCode(event.target.value)}
+              placeholder="Ví dụ: GHN-123456789"
+            />
+          </div>
+          {actionError ? (
+            <p className="error-text" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+        </form>
+      </Dialog>
     </div>
   );
 }

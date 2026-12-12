@@ -4,6 +4,7 @@ import type {
   PaymentStatus,
   StaffOrderDetail,
   StaffOrderListItem,
+  UpdateOrderStatusInput,
 } from '../types/commerce';
 import { apiGet, apiRequest } from './client';
 
@@ -48,10 +49,20 @@ export function staffOrdersApi(area: StaffArea) {
     updateStatus(
       orderNo: string,
       status: OrderStatus,
-      note?: string,
+      noteOrInput?: string | UpdateOrderStatusInput,
     ): Promise<{ data: StaffOrderDetail }> {
+      const input: UpdateOrderStatusInput =
+        typeof noteOrInput === 'string' ? { note: noteOrInput } : (noteOrInput ?? {});
+      const note = input.note?.trim();
+      const carrierName = input.carrierName?.trim();
+      const trackingCode = input.trackingCode?.trim();
       return apiRequest<StaffOrderDetail>('PATCH', `${base}/${encodeURIComponent(orderNo)}/status`, {
-        body: { status, ...(note ? { note } : {}) },
+        body: {
+          status,
+          ...(note ? { note } : {}),
+          ...(carrierName !== undefined && carrierName !== '' ? { carrierName } : {}),
+          ...(trackingCode !== undefined && trackingCode !== '' ? { trackingCode } : {}),
+        },
       });
     },
 

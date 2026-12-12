@@ -123,11 +123,15 @@ export async function consumeOrderReservation(orderId: Types.ObjectId | string):
   }
 
   const items = await OrderItemModel.find({ orderId }).exec();
+  const applied: Array<{ productId: Types.ObjectId; variantId: Types.ObjectId | null; qty: number }> = [];
+
   for (const item of items) {
     const deducted = item.variantId
       ? await ProductModel.updateOne(
           {
             _id: item.productId,
+            stockOnHand: { $gte: item.qty },
+            stockReserved: { $gte: item.qty },
             variants: {
               $elemMatch: {
                 _id: item.variantId,
@@ -142,6 +146,7 @@ export async function consumeOrderReservation(orderId: Types.ObjectId | string):
               'variants.$.stockReserved': -item.qty,
               stockOnHand: -item.qty,
               stockReserved: -item.qty,
+              soldCount: item.qty,
             },
           },
         ).exec()
@@ -151,15 +156,45 @@ export async function consumeOrderReservation(orderId: Types.ObjectId | string):
             stockOnHand: { $gte: item.qty },
             stockReserved: { $gte: item.qty },
           },
-          { $inc: { stockOnHand: -item.qty, stockReserved: -item.qty } },
+          { $inc: { stockOnHand: -item.qty, stockReserved: -item.qty, soldCount: item.qty } },
         ).exec();
     if (deducted.modifiedCount !== 1) {
+      for (const done of applied) {
+        if (done.variantId) {
+          await ProductModel.updateOne(
+            { _id: done.productId, 'variants._id': done.variantId },
+            {
+              $inc: {
+                'variants.$.stockOnHand': done.qty,
+                'variants.$.stockReserved': done.qty,
+                stockOnHand: done.qty,
+                stockReserved: done.qty,
+                soldCount: -done.qty,
+              },
+            },
+          ).exec();
+        } else {
+          await ProductModel.updateOne(
+            { _id: done.productId },
+            { $inc: { stockOnHand: done.qty, stockReserved: done.qty, soldCount: -done.qty } },
+          ).exec();
+        }
+      }
+      await OrderModel.updateOne(
+        { _id: orderId, inventoryState: 'deducted' },
+        { $set: { inventoryState: 'reserved' } },
+      ).exec();
       throw new ApiError(409, 'INVENTORY_CONFLICT', 'Tồn kho không đủ để trừ khi giao hàng', {
         productId: String(item.productId),
         variantId: item.variantId ? String(item.variantId) : null,
         orderId: String(orderId),
       });
     }
+    applied.push({
+      productId: item.productId,
+      variantId: item.variantId ?? null,
+      qty: item.qty,
+    });
   }
   return true;
 }
