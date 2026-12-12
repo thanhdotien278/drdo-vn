@@ -157,6 +157,8 @@ export interface OrderCustomer {
 
 export interface StaffOrderListItem extends OrderListItem {
   customerName: string;
+  shippingPhone: string;
+  isGuest: boolean;
 }
 
 export interface StaffOrderDetail extends OrderDetail {

@@ -44,9 +44,71 @@ export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[
   cancelled: [],
 };
 
-const staffOrderListQuerySchema = paginationQuerySchema.extend({
-  status: z.enum(ORDER_STATUSES).optional(),
-});
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+function isValidDateInput(value: string): boolean {
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const d = new Date(Date.UTC(year, month - 1, day));
+    return (
+      d.getUTCFullYear() === year &&
+      d.getUTCMonth() === month - 1 &&
+      d.getUTCDate() === day
+    );
+  }
+  return /^\d{4}-\d{2}-\d{2}T/.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+const dateQuerySchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .refine(isValidDateInput, {
+      message: 'Ngày không hợp lệ',
+    })
+    .optional(),
+);
+
+const staffOrderListQuerySchema = paginationQuerySchema
+  .extend({
+    page: z.preprocess(emptyToUndefined, paginationQuerySchema.shape.page),
+    limit: z.preprocess(emptyToUndefined, paginationQuerySchema.shape.limit),
+    q: z.preprocess(emptyToUndefined, z.string().trim().max(100).optional()),
+    status: z.preprocess(emptyToUndefined, z.enum(ORDER_STATUSES).optional()),
+    paymentStatus: z.preprocess(emptyToUndefined, z.enum(PAYMENT_STATUSES).optional()),
+    fromDate: dateQuerySchema,
+    toDate: dateQuerySchema,
+  })
+  .refine(
+    (data) => {
+      if (!data.fromDate || !data.toDate) return true;
+      return parseDateStart(data.fromDate).getTime() <= parseDateEnd(data.toDate).getTime();
+    },
+    { message: 'Ngày bắt đầu không được lớn hơn ngày kết thúc', path: ['fromDate'] },
+  );
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseDateStart(value: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T00:00:00.000Z`);
+  }
+  return new Date(value);
+}
+
+function parseDateEnd(value: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T23:59:59.999Z`);
+  }
+  return new Date(value);
+}
 
 const statusUpdateSchema = z.object({
   status: z.enum(ORDER_STATUSES),
@@ -68,16 +130,33 @@ async function findOrderByNo(orderNo: string) {
   return order;
 }
 
-/** Story 4.1 — all orders for fulfillment, newest first, filterable by status. */
+/** Story 4.1 — all orders for fulfillment, newest first, filterable by search, statuses, and date range. */
 export async function listOrdersForStaff(
   query: unknown,
 ): Promise<{ items: StaffOrderListItemDto[]; meta: ReturnType<typeof buildPageMeta> }> {
-  const { page, limit, status } = parseInput(
+  const { page, limit, q, status, paymentStatus, fromDate, toDate } = parseInput(
     staffOrderListQuerySchema,
     query,
     'Tham số truy vấn không hợp lệ',
   );
-  const filter = status ? { orderStatus: status } : {};
+  const filter: Record<string, unknown> = {};
+  if (status) {
+    filter.orderStatus = status;
+  }
+  if (paymentStatus) {
+    filter.paymentStatus = paymentStatus;
+  }
+  if (q) {
+    const keyword = new RegExp(escapeRegExp(q), 'i');
+    filter.$or = [{ orderNo: keyword }, { shippingPhone: keyword }];
+  }
+  if (fromDate || toDate) {
+    const createdAt: Record<string, Date> = {};
+    if (fromDate) createdAt.$gte = parseDateStart(fromDate);
+    if (toDate) createdAt.$lte = parseDateEnd(toDate);
+    filter.createdAt = createdAt;
+  }
+
   const [orders, total] = await Promise.all([
     OrderModel.find(filter).sort({ createdAt: -1 }).skip(skipForPage(page, limit)).limit(limit).exec(),
     OrderModel.countDocuments(filter).exec(),

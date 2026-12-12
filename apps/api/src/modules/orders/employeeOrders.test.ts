@@ -509,3 +509,107 @@ test('payment change writes an audit entry; failed operations write none', async
   assert.equal((entry!.nextValue as { paymentStatus: string }).paymentStatus, 'paid');
   assert.equal(entry!.note, 'Đã nhận chuyển khoản');
 });
+
+test('Story 4.1: employee searches by orderNo/shippingPhone, filters paymentStatus & date range, views guest order, and enforces exact RBAC', async () => {
+  const guestOrderRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      items: [{ productId, qty: 1 }],
+      shipping: { ...SHIPPING, fullName: 'Khách Vãng Lai', phone: '0988776655' },
+    },
+  });
+  assert.equal(guestOrderRes.status, 201, JSON.stringify(guestOrderRes.body));
+  const guestOrder = guestOrderRes.body.data as { id: string; orderNo: string };
+
+  const memberOrder = await createOrder(1);
+  const paidRes = await setPayment(memberOrder.orderNo, 'paid');
+  assert.equal(paidRes.status, 200);
+
+  const byOrderNo = await api('GET', `/api/employee/orders?q=${encodeURIComponent(guestOrder.orderNo)}`, {
+    token: staffToken,
+  });
+  assert.equal(byOrderNo.status, 200);
+  const orderNoItems = byOrderNo.body.data as Array<{ orderNo: string; isGuest: boolean; shippingPhone: string }>;
+  assert.equal(orderNoItems.length, 1);
+  assert.equal(orderNoItems[0].orderNo, guestOrder.orderNo);
+  assert.equal(orderNoItems[0].isGuest, true);
+  assert.equal(orderNoItems[0].shippingPhone, '0988776655');
+
+  const byPhone = await api('GET', '/api/employee/orders?q=0988776655', { token: staffToken });
+  assert.equal(byPhone.status, 200);
+  const phoneItems = byPhone.body.data as Array<{ orderNo: string; shippingPhone: string }>;
+  assert.ok(phoneItems.some((item) => item.orderNo === guestOrder.orderNo));
+  assert.ok(phoneItems.every((item) => item.shippingPhone.includes('0988776655')));
+
+  const paidOnly = await api('GET', '/api/employee/orders?paymentStatus=paid', { token: staffToken });
+  assert.equal(paidOnly.status, 200);
+  const paidItems = paidOnly.body.data as Array<{ orderNo: string; paymentStatus: string }>;
+  assert.ok(paidItems.some((item) => item.orderNo === memberOrder.orderNo));
+  assert.ok(paidItems.every((item) => item.paymentStatus === 'paid'));
+
+  const today = new Date().toISOString().slice(0, 10);
+  const dateFiltered = await api(
+    'GET',
+    `/api/employee/orders?fromDate=${today}&toDate=${today}&q=${encodeURIComponent(guestOrder.orderNo)}`,
+    { token: staffToken },
+  );
+  assert.equal(dateFiltered.status, 200);
+  assert.equal((dateFiltered.body.data as Array<unknown>).length, 1);
+
+  const futureEmpty = await api('GET', '/api/employee/orders?fromDate=2099-01-01&toDate=2099-01-02', {
+    token: staffToken,
+  });
+  assert.equal(futureEmpty.status, 200);
+  assert.equal((futureEmpty.body.data as Array<unknown>).length, 0);
+
+  const badDateRange = await api('GET', '/api/employee/orders?fromDate=2026-12-31&toDate=2026-01-01', {
+    token: staffToken,
+  });
+  assert.equal(badDateRange.status, 400);
+
+  const rolloverDate = await api('GET', '/api/employee/orders?fromDate=2026-02-30', {
+    token: staffToken,
+  });
+  assert.equal(rolloverDate.status, 400);
+
+  const invalidDate = await api('GET', '/api/employee/orders?toDate=abc', {
+    token: staffToken,
+  });
+  assert.equal(invalidDate.status, 400);
+
+  const emptyParams = await api(
+    'GET',
+    '/api/employee/orders?q=&status=&paymentStatus=&fromDate=&toDate=&page=&limit=',
+    { token: staffToken },
+  );
+  assert.equal(emptyParams.status, 200);
+
+  const regexSpecialChars = await api('GET', `/api/employee/orders?q=${encodeURIComponent('DRD[0-9')}`, {
+    token: staffToken,
+  });
+  assert.equal(regexSpecialChars.status, 200);
+  assert.equal((regexSpecialChars.body.data as Array<unknown>).length, 0);
+
+  const guestDetail = await api('GET', `/api/employee/orders/${guestOrder.orderNo}`, {
+    token: staffToken,
+  });
+  assert.equal(guestDetail.status, 200);
+  const detailData = guestDetail.body.data as {
+    customer: null | Record<string, unknown>;
+    carrierName: string;
+    trackingCode: string;
+    items: Array<{ variantLabel: string; sku: string }>;
+  };
+  assert.equal(detailData.customer, null);
+  assert.equal(typeof detailData.carrierName, 'string');
+  assert.equal(typeof detailData.trackingCode, 'string');
+  assert.ok(detailData.items.length > 0);
+
+  const adminCallingEmployee = await api('GET', '/api/employee/orders', { token: adminToken });
+  assert.equal(adminCallingEmployee.status, 403);
+  assert.equal(errorCode(adminCallingEmployee.body), 'FORBIDDEN');
+
+  const employeeCallingAdmin = await api('GET', '/api/admin/orders', { token: staffToken });
+  assert.equal(employeeCallingAdmin.status, 403);
+  assert.equal(errorCode(employeeCallingAdmin.body), 'FORBIDDEN');
+});

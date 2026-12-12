@@ -78,14 +78,31 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
   }
 
   if (order.status === 'error' || !order.data) {
-    const notFound = order.error instanceof ApiRequestError && order.error.status === 404;
+    const status = order.error instanceof ApiRequestError ? order.error.status : null;
+    const notFound = status === 404;
+    const title =
+      status === 401
+        ? 'Phiên đăng nhập đã hết hạn'
+        : status === 403
+          ? 'Không có quyền truy cập'
+          : notFound
+            ? 'Không tìm thấy đơn hàng'
+            : 'Không tải được đơn hàng';
+    const description =
+      status === 401
+        ? 'Vui lòng đăng nhập lại để xem chi tiết đơn hàng.'
+        : status === 403
+          ? 'Tài khoản của bạn không có quyền xem đơn hàng này.'
+          : notFound
+            ? undefined
+            : order.error?.message;
     return (
       <div className="page-container page">
         <StateBlock
-          title={notFound ? 'Không tìm thấy đơn hàng' : 'Không tải được đơn hàng'}
-          description={notFound ? undefined : order.error?.message}
-          actionLabel={notFound ? undefined : 'Thử lại'}
-          onAction={notFound ? undefined : order.reload}
+          title={title}
+          description={description}
+          actionLabel={notFound || status === 401 || status === 403 ? undefined : 'Thử lại'}
+          onAction={notFound || status === 401 || status === 403 ? undefined : order.reload}
         />
       </div>
     );
@@ -127,7 +144,10 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
               {data.items.map((item) => (
                 <li key={item.id} className="order-item">
                   <div className="order-item__info">
-                    <p className="order-item__name">{item.name}</p>
+                    <p className="order-item__name">
+                      {item.name}
+                      {item.variantLabel ? ` — ${item.variantLabel}` : ''}
+                    </p>
                     <p className="muted">
                       SKU: {item.sku} · {formatVnd(item.unitPrice)} × {item.qty}
                     </p>
@@ -141,21 +161,35 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
                 <dt>Tạm tính</dt>
                 <dd>{formatVnd(totals.subtotal)}</dd>
               </div>
-              {totals.discountAmount > 0 ? (
+              <div className="summary-row">
+                <dt>
+                  Giảm giá
+                  {totals.couponRef ? ` (${totals.couponRef.code})` : ''}
+                </dt>
+                <dd>{totals.discountAmount > 0 ? `-${formatVnd(totals.discountAmount)}` : formatVnd(0)}</dd>
+              </div>
+              {totals.couponRef ? (
                 <div className="summary-row">
-                  <dt>
-                    Giảm giá
-                    {totals.couponRef ? ` (${totals.couponRef.code})` : ''}
-                  </dt>
-                  <dd>-{formatVnd(totals.discountAmount)}</dd>
+                  <dt>Mã giảm giá (chỉ đọc)</dt>
+                  <dd>
+                    {totals.couponRef.code} ·{' '}
+                    {totals.couponRef.discountType === 'percentage'
+                      ? `${totals.couponRef.discountValue}%`
+                      : formatVnd(totals.couponRef.discountValue)}
+                    {totals.couponRef.maxDiscountAmount != null
+                      ? ` (tối đa ${formatVnd(totals.couponRef.maxDiscountAmount)})`
+                      : ''}
+                  </dd>
                 </div>
               ) : null}
-              {totals.pointsDiscountAmount > 0 ? (
-                <div className="summary-row">
-                  <dt>Điểm thưởng ({totals.pointsRedeemed} điểm)</dt>
-                  <dd>-{formatVnd(totals.pointsDiscountAmount)}</dd>
-                </div>
-              ) : null}
+              <div className="summary-row">
+                <dt>Điểm thưởng ({totals.pointsRedeemed} điểm)</dt>
+                <dd>
+                  {totals.pointsDiscountAmount > 0
+                    ? `-${formatVnd(totals.pointsDiscountAmount)}`
+                    : formatVnd(0)}
+                </dd>
+              </div>
               <div className="summary-row">
                 <dt>Phí vận chuyển</dt>
                 <dd>{formatVnd(totals.shippingFee)}</dd>
@@ -247,7 +281,15 @@ export function StaffOrderDetailPage({ listPath, api }: StaffOrderDetailPageProp
                 Tài khoản: {customer.fullName} · {customer.email}
                 {customer.phone ? ` · ${customer.phone}` : ''}
               </p>
-            ) : null}
+            ) : (
+              <p className="muted">
+                Loại khách: <strong>Khách vãng lai (Guest)</strong>
+              </p>
+            )}
+            <p className="muted">
+              Vận chuyển: {data.carrierName || 'Chưa cập nhật'}
+              {data.trackingCode ? ` · Mã vận đơn: ${data.trackingCode}` : ''}
+            </p>
             {data.notesInternal ? <p className="muted">Nội bộ: {data.notesInternal}</p> : null}
           </section>
 

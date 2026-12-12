@@ -1122,3 +1122,45 @@ test('admin can page and filter audit logs; invalid actorId returns 400; other r
   assert.equal((await api('GET', '/api/admin/audit-logs', { token: staffToken })).status, 403);
   assert.equal((await api('GET', '/api/admin/audit-logs', { token: customerToken })).status, 403);
 });
+
+test('Story 4.1: admin orders supports search q, paymentStatus, date range and guest order detail', async () => {
+  const order = await createOrderViaApi(1);
+  const paidRes = await api('PATCH', `/api/admin/orders/${order.orderNo}/payment`, {
+    token: adminToken,
+    body: { paymentStatus: 'paid' },
+  });
+  assert.equal(paidRes.status, 200);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const filtered = await api(
+    'GET',
+    `/api/admin/orders?q=${encodeURIComponent(order.orderNo)}&paymentStatus=paid&fromDate=${today}&toDate=${today}`,
+    { token: adminToken },
+  );
+  assert.equal(filtered.status, 200);
+  const items = filtered.body.data as Array<{
+    orderNo: string;
+    paymentStatus: string;
+    shippingPhone: string;
+    isGuest: boolean;
+  }>;
+  assert.equal(items.length, 1);
+  assert.equal(items[0].orderNo, order.orderNo);
+  assert.equal(items[0].paymentStatus, 'paid');
+  assert.equal(items[0].isGuest, false);
+  assert.ok(items[0].shippingPhone.length > 0);
+
+  const guestRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      items: [{ productId, qty: 1 }],
+      shipping: { ...SHIPPING, fullName: 'Admin Guest Check', phone: '0977665544' },
+    },
+  });
+  assert.equal(guestRes.status, 201);
+  const guestOrder = guestRes.body.data as { orderNo: string };
+
+  const guestDetail = await api('GET', `/api/admin/orders/${guestOrder.orderNo}`, { token: adminToken });
+  assert.equal(guestDetail.status, 200);
+  assert.equal((guestDetail.body.data as { customer: null | Record<string, unknown> }).customer, null);
+});

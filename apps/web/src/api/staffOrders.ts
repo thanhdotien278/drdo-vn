@@ -14,7 +14,11 @@ import { apiGet, apiRequest } from './client';
 export type StaffArea = 'employee' | 'admin';
 
 export interface StaffOrderQuery {
+  q?: string;
   status?: OrderStatus | '';
+  paymentStatus?: PaymentStatus | '';
+  fromDate?: string;
+  toDate?: string;
   page?: number;
   limit?: number;
 }
@@ -26,7 +30,11 @@ export function staffOrdersApi(area: StaffArea) {
       query: StaffOrderQuery = {},
     ): Promise<{ items: StaffOrderListItem[]; meta: PageMeta }> {
       const result = await apiGet<StaffOrderListItem[]>(base, {
+        q: query.q?.trim() || undefined,
         status: query.status || undefined,
+        paymentStatus: query.paymentStatus || undefined,
+        fromDate: query.fromDate || undefined,
+        toDate: query.toDate || undefined,
         page: query.page,
         limit: query.limit ?? 10,
       });

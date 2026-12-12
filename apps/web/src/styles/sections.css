@@ -2777,6 +2777,18 @@
   margin-top: 8px;
 }
 
+.staff-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status--guest {
+  background: var(--color-surface-alt, #f2efe9);
+  color: var(--color-ink-muted, #5c6358);
+  border: 1px solid var(--color-border, #d8d3c8);
+}
+
 .order-actions {
   display: flex;
   gap: 12px;

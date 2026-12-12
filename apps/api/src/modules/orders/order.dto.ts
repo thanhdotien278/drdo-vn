@@ -82,6 +82,8 @@ export interface OrderCustomerDto {
 
 export interface StaffOrderListItemDto extends OrderListItemDto {
   customerName: string;
+  shippingPhone: string;
+  isGuest: boolean;
 }
 
 export interface StaffOrderDetailDto extends OrderDetailDto {
@@ -186,7 +188,12 @@ export function toStaffOrderListItemDto(
   order: OrderDocument,
   itemCount: number,
 ): StaffOrderListItemDto {
-  return { ...toOrderListItemDto(order, itemCount), customerName: order.shippingFullName };
+  return {
+    ...toOrderListItemDto(order, itemCount),
+    customerName: order.shippingFullName,
+    shippingPhone: order.shippingPhone,
+    isGuest: !order.userId,
+  };
 }
 
 export function toStaffOrderDetailDto(
