@@ -22,6 +22,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 export const LOYALTY_KIND_LABELS: Record<LoyaltyEntryKind, string> = {
   accrual: 'Tích điểm',
   redemption: 'Đổi điểm',
+  refund: 'Hoàn điểm',
   adjustment: 'Điều chỉnh',
   tier_change: 'Thăng hạng',
 };

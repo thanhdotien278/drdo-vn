@@ -267,7 +267,7 @@ export function maxRedeemablePoints(balance: number, subtotal: number): number {
 
 /**
  * Writes the redemption deduction for a freshly created order. Runs inside
- * checkout's compensate-on-failure block; cancelled orders never refund.
+ * checkout's compensate-on-failure block.
  */
 export async function redeemPoints(input: {
   userId: Types.ObjectId | string;
@@ -284,6 +284,39 @@ export async function redeemPoints(input: {
     reason: `Đổi ${input.points} điểm cho đơn ${input.orderNo}`,
     actor: { userId: input.userId, role: 'customer' },
   });
+}
+
+/**
+ * FR-18.4 — automatic idempotent points refund when a pre-shipment order
+ * (`pending` / `processing`) with `pointsRedeemed > 0` is cancelled.
+ * Unique partial index on `{ orderId: 1 }` for `kind: 'refund'` turns replays
+ * into silent no-ops. Does not add to `lifetimeEarned` or recalculate tier.
+ */
+export async function refundPointsForOrder(
+  order: OrderDocument,
+  actor?: AuditActorInput | null,
+): Promise<void> {
+  const points = order.totals?.pointsRedeemed ?? 0;
+  if (!order.userId || points <= 0) {
+    return;
+  }
+
+  try {
+    await appendEntry({
+      userId: order.userId,
+      kind: 'refund',
+      delta: points,
+      orderId: order._id,
+      orderNo: order.orderNo,
+      reason: `Hoàn điểm đơn hàng ${order.orderNo}`,
+      actor: actor ?? SYSTEM_ACTOR,
+    });
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) {
+      return;
+    }
+    throw error;
+  }
 }
 
 export interface EffectiveShippingResult {

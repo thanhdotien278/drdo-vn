@@ -13,7 +13,7 @@ import { ApiError } from '../../utils/apiError.js';
 import { buildPageMeta, paginationQuerySchema, skipForPage } from '../../utils/pagination.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit, type AuditActorInput } from '../audit/audit.service.js';
-import { accrueForOrder } from '../loyalty/loyalty.service.js';
+import { accrueForOrder, refundPointsForOrder } from '../loyalty/loyalty.service.js';
 import { releaseCouponRedemption } from '../promotions/promotion.service.js';
 import { consumeOrderReservation, releaseOrderReservation } from './inventory.js';
 import { countItemsByOrder } from './orderItemCounts.js';
@@ -252,6 +252,8 @@ export async function transitionOrderStatus(
     // Epic 9 — pre-shipment cancel frees the coupon usage limits via the
     // claim-before-work `applied → released` flip; no coupon is a no-op.
     await releaseCouponRedemption(order._id);
+    // Story 5.4 — refund redeemed loyalty points once per cancelled pre-shipment order.
+    await refundPointsForOrder(order, actor);
   }
 
   await OrderStatusEventModel.create({

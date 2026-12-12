@@ -36,6 +36,7 @@ import {
   getOrCreateAccount,
   maxRedeemablePoints,
   redeemPoints,
+  refundPointsForOrder,
   resolveEffectiveShipping,
   validateRedemption,
   type EffectiveShippingResult,
@@ -483,7 +484,7 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
       reason: 'Đặt hàng thành công',
     });
     // Epic 8 — redemption is deducted at order creation, inside the
-    // compensate-on-failure block. Cancelled orders never refund points.
+    // compensate-on-failure block; pre-shipment cancellations refund via refundPointsForOrder.
     if (user && data.pointsToRedeem > 0) {
       await redeemPoints({
         userId: user.id,
@@ -711,7 +712,12 @@ async function performSelfCancel(
 
   await releaseOrderReservation(order._id);
   await releaseCouponRedemption(order._id);
-  // TODO(Story 5.4): refund redeemed loyalty points when pre-shipment order is cancelled.
+  await refundPointsForOrder(
+    order,
+    actor
+      ? { userId: actor.userId, role: 'customer', label: actor.email }
+      : { userId: null, role: 'guest', label: order.shippingPhone },
+  );
 
   await OrderStatusEventModel.create({
     orderId: order._id,

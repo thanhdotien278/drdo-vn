@@ -18,7 +18,7 @@ export interface LoyaltySummary {
   pointsToNextTier: number;
 }
 
-export type LoyaltyEntryKind = 'accrual' | 'redemption' | 'adjustment' | 'tier_change';
+export type LoyaltyEntryKind = 'accrual' | 'redemption' | 'refund' | 'adjustment' | 'tier_change';
 
 export interface LoyaltyEntry {
   id: string;

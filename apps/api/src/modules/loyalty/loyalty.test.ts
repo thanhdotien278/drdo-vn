@@ -667,32 +667,163 @@ test('PLATINUM threshold=0 means free shipping on every order', async () => {
   assert.equal(order.totals.grandTotal, 500);
 });
 
-test('cancelled orders do not refund redeemed points', async () => {
+test('Story 5.4: staff & customer pre-shipment cancel refunds redeemed points once without raising lifetimeEarned', async () => {
+  const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
+  const { OrderModel } = await import('../../models/Order.js');
+  const { refundPointsForOrder } = await import('./loyalty.service.js');
+
   const token = await login('loyal-cancel@test.dev');
   const employee = await login('loyal-employee@test.dev');
   const admin = await login('loyal-admin@test.dev');
   const customerId = await userId('loyal-cancel@test.dev');
   assert.equal((await adjustPoints(admin, customerId, 600, 'Bonus')).status, 201);
 
-  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
-  const res = await checkoutOrder(token, { pointsToRedeem: 500 });
-  assert.equal(res.status, 201, JSON.stringify(res.body));
-  const orderNo = (res.body.data as { orderNo: string }).orderNo;
+  const beforeSummary = (await api('GET', '/api/loyalty', { token })).body.data as {
+    balance: number;
+    lifetimeEarned: number;
+  };
+  assert.equal(beforeSummary.balance, 600);
+  const initialLifetime = beforeSummary.lifetimeEarned;
 
-  const cancelled = await api('PATCH', `/api/employee/orders/${orderNo}/status`, {
+  // 1) Staff cancels a processing order with pointsRedeemed = 500
+  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
+  const res1 = await checkoutOrder(token, { pointsToRedeem: 500 });
+  assert.equal(res1.status, 201, JSON.stringify(res1.body));
+  const order1No = (res1.body.data as { orderNo: string }).orderNo;
+
+  const toProcessing = await api('PATCH', `/api/employee/orders/${order1No}/status`, {
+    token: employee,
+    body: { status: 'processing' },
+  });
+  assert.equal(toProcessing.status, 200, JSON.stringify(toProcessing.body));
+
+  const cancelledByStaff = await api('PATCH', `/api/employee/orders/${order1No}/status`, {
     token: employee,
     body: { status: 'cancelled' },
   });
-  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+  assert.equal(cancelledByStaff.status, 200, JSON.stringify(cancelledByStaff.body));
 
-  const entries = await ledgerFor('loyal-cancel@test.dev');
-  const redemption = entries.find((entry) => entry.kind === 'redemption');
-  assert.ok(redemption, 'redemption entry stays after cancellation');
-  assert.equal(redemption.delta, -500);
-  assert.equal(entries.filter((entry) => entry.delta > 0 && entry.kind !== 'adjustment').length, 0);
+  // Replaying refundPointsForOrder on the same order must be a silent no-op.
+  const order1Doc = await OrderModel.findOne({ orderNo: order1No }).exec();
+  assert.ok(order1Doc);
+  await refundPointsForOrder(order1Doc);
 
-  const summary = await api('GET', '/api/loyalty', { token });
-  assert.equal((summary.body.data as { balance: number }).balance, 100, 'no refund on cancel');
+  const afterStaffCancel = (await api('GET', '/api/loyalty', { token })).body.data as {
+    balance: number;
+    lifetimeEarned: number;
+  };
+  assert.equal(afterStaffCancel.balance, 600, 'staff cancel refunds all 500 redeemed points');
+  assert.equal(
+    afterStaffCancel.lifetimeEarned,
+    initialLifetime,
+    'refund must not increase lifetimeEarned',
+  );
+  const order1RefundCount = await LoyaltyLedgerEntryModel.countDocuments({
+    orderId: order1Doc._id,
+    kind: 'refund',
+  }).exec();
+  assert.equal(order1RefundCount, 1, 'idempotent: exactly 1 refund entry per order');
+
+  // 2) Customer self-cancels a pending order with pointsRedeemed = 400
+  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
+  const res2 = await checkoutOrder(token, { pointsToRedeem: 400 });
+  assert.equal(res2.status, 201, JSON.stringify(res2.body));
+  const order2No = (res2.body.data as { orderNo: string }).orderNo;
+
+  const selfCancelled = await api('POST', `/api/orders/${order2No}/cancel`, {
+    token,
+    body: { reason: 'Đổi ý' },
+  });
+  assert.equal(selfCancelled.status, 200, JSON.stringify(selfCancelled.body));
+
+  const afterSelfCancel = (await api('GET', '/api/loyalty', { token })).body.data as {
+    balance: number;
+    lifetimeEarned: number;
+  };
+  assert.equal(afterSelfCancel.balance, 600, 'customer self-cancel refunds all 400 redeemed points');
+  assert.equal(afterSelfCancel.lifetimeEarned, initialLifetime);
+
+  // 3) Cancelled order with pointsRedeemed = 0 creates no refund entry
+  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
+  const res3 = await checkoutOrder(token, { pointsToRedeem: 0 });
+  assert.equal(res3.status, 201, JSON.stringify(res3.body));
+  const order3No = (res3.body.data as { orderNo: string }).orderNo;
+  const order3Id = (res3.body.data as { id: string }).id;
+
+  const cancelZero = await api('POST', `/api/orders/${order3No}/cancel`, {
+    token,
+    body: { reason: 'Không dùng điểm' },
+  });
+  assert.equal(cancelZero.status, 200);
+  const zeroRefundCount = await LoyaltyLedgerEntryModel.countDocuments({
+    orderId: order3Id,
+    kind: 'refund',
+  }).exec();
+  assert.equal(zeroRefundCount, 0, 'order with 0 pointsRedeemed must not write a refund row');
+
+  // 4) Shipped order cannot be cancelled and never writes a refund entry
+  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
+  const res4 = await checkoutOrder(token, { pointsToRedeem: 200 });
+  assert.equal(res4.status, 201, JSON.stringify(res4.body));
+  const order4No = (res4.body.data as { orderNo: string }).orderNo;
+  const order4Id = (res4.body.data as { id: string }).id;
+
+  assert.equal(
+    (await api('PATCH', `/api/employee/orders/${order4No}/status`, {
+      token: employee,
+      body: { status: 'processing' },
+    })).status,
+    200,
+  );
+  assert.equal(
+    (await api('PATCH', `/api/employee/orders/${order4No}/status`, {
+      token: employee,
+      body: { status: 'shipped', carrierName: 'GHN', trackingCode: 'GHN-54-SHIPPED' },
+    })).status,
+    200,
+  );
+  const cancelShippedStaff = await api('PATCH', `/api/employee/orders/${order4No}/status`, {
+    token: employee,
+    body: { status: 'cancelled' },
+  });
+  assert.equal(cancelShippedStaff.status, 400);
+  const cancelShippedCust = await api('POST', `/api/orders/${order4No}/cancel`, {
+    token,
+    body: { reason: 'Muộn' },
+  });
+  assert.equal(cancelShippedCust.status, 400);
+  const shippedRefundCount = await LoyaltyLedgerEntryModel.countDocuments({
+    orderId: order4Id,
+    kind: 'refund',
+  }).exec();
+  assert.equal(shippedRefundCount, 0, 'shipped order cannot be cancelled or refunded');
+});
+
+test('Story 5.4: guest sending pointsToRedeem > 0 at preview or checkout gets 400', async () => {
+  const previewRes = await api('POST', '/api/orders/preview', {
+    body: {
+      items: [{ productId: products.mid.id, qty: 1 }],
+      pointsToRedeem: 100,
+    },
+  });
+  assert.equal(previewRes.status, 400, JSON.stringify(previewRes.body));
+
+  const checkoutRes = await api('POST', '/api/orders', {
+    body: {
+      paymentMethod: 'cod',
+      items: [{ productId: products.mid.id, qty: 1 }],
+      shipping: {
+        fullName: 'Guest Test',
+        phone: '0901234567',
+        line1: '12 Nguyễn Huệ',
+        ward: 'Bến Nghé',
+        district: 'Quận 1',
+        province: 'TP. Hồ Chí Minh',
+      },
+      pointsToRedeem: 100,
+    },
+  });
+  assert.equal(checkoutRes.status, 400, JSON.stringify(checkoutRes.body));
 });
 
 test('effective free shipping picks lowest threshold between SiteSetting and tier on discountedSubtotal', async () => {

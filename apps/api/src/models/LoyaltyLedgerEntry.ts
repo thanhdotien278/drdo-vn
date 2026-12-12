@@ -1,11 +1,17 @@
 import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
 
-export const LOYALTY_ENTRY_KINDS = ['accrual', 'redemption', 'adjustment', 'tier_change'] as const;
+export const LOYALTY_ENTRY_KINDS = [
+  'accrual',
+  'redemption',
+  'refund',
+  'adjustment',
+  'tier_change',
+] as const;
 export type LoyaltyEntryKind = (typeof LOYALTY_ENTRY_KINDS)[number];
 
 /**
  * Epic 8 — append-only loyalty ledger (FR-08). There is no mutable balance
- * counter anywhere: balance = Σ delta and lifetimeEarned = Σ max(0, delta),
+ * counter anywhere: balance = Σ delta and lifetimeEarned = Σ max(0, delta) excluding refund,
  * both derived by aggregation. `balanceAfter` is a write-time audit snapshot
  * stored on each row, never a counter to update.
  *
@@ -39,7 +45,18 @@ const loyaltyLedgerEntrySchema = new Schema(
 loyaltyLedgerEntrySchema.index({ userId: 1, createdAt: -1 });
 loyaltyLedgerEntrySchema.index(
   { orderId: 1 },
-  { unique: true, partialFilterExpression: { kind: 'accrual' } },
+  {
+    unique: true,
+    partialFilterExpression: { kind: 'accrual' },
+  },
+);
+loyaltyLedgerEntrySchema.index(
+  { orderId: 1 },
+  {
+    name: 'loyalty_refund_order_unique',
+    unique: true,
+    partialFilterExpression: { kind: 'refund' },
+  },
 );
 
 export type LoyaltyLedgerEntry = InferSchemaType<typeof loyaltyLedgerEntrySchema>;
