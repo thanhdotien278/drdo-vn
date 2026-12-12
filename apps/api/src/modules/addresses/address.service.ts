@@ -70,15 +70,22 @@ export async function updateAddress(
 
   if (data.isDefault === true) {
     await clearDefaults(userId);
+    address.isDefault = true;
+  } else if (data.isDefault === false && address.isDefault) {
+    const next = await AddressModel.findOne({ userId, _id: { $ne: address._id } })
+      .sort({ createdAt: 1 })
+      .exec();
+    if (next) {
+      next.isDefault = true;
+      await next.save();
+      address.isDefault = false;
+    }
   }
 
   for (const field of ['fullName', 'phone', 'line1', 'line2', 'ward', 'district', 'province'] as const) {
     if (data[field] !== undefined) {
       address[field] = data[field];
     }
-  }
-  if (data.isDefault !== undefined) {
-    address.isDefault = data.isDefault;
   }
   await address.save();
   return toAddressDto(address);

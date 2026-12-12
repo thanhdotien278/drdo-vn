@@ -391,6 +391,31 @@ test('address CRUD: first address becomes default; only one default at a time', 
   const secondAddress = second.body.data as { id: string; isDefault: boolean };
   assert.equal(secondAddress.isDefault, false);
 
+  // Creating an address with isDefault: true clears the previous default.
+  const third = await api('POST', '/api/addresses', {
+    token,
+    body: { ...SHIPPING, fullName: 'Địa chỉ ba', isDefault: true },
+  });
+  assert.equal(third.status, 201);
+  const thirdAddress = third.body.data as { id: string; isDefault: boolean };
+  assert.equal(thirdAddress.isDefault, true);
+
+  const listAfterThird = await api('GET', '/api/addresses', { token });
+  const afterThird = listAfterThird.body.data as Array<{ id: string; isDefault: boolean }>;
+  assert.equal(afterThird.filter((address) => address.isDefault).length, 1);
+  assert.equal(afterThird.find((address) => address.isDefault)?.id, thirdAddress.id);
+
+  // Updating a non-default address with isDefault: true promotes it.
+  const promoteViaPatch = await api('PATCH', `/api/addresses/${firstAddress.id}`, {
+    token,
+    body: { isDefault: true },
+  });
+  assert.equal(promoteViaPatch.status, 200);
+  assert.equal((promoteViaPatch.body.data as { isDefault: boolean }).isDefault, true);
+
+  // Clean up third address so remaining assertions test firstAddress & secondAddress.
+  await api('DELETE', `/api/addresses/${thirdAddress.id}`, { token });
+
   const setDefault = await api('PATCH', `/api/addresses/${secondAddress.id}/default`, { token });
   assert.equal(setDefault.status, 200);
 
@@ -405,11 +430,43 @@ test('address CRUD: first address becomes default; only one default at a time', 
   });
   assert.equal(edited.status, 200);
   assert.equal((edited.body.data as { line1: string }).line1, '99 Đường Mới');
+
+  // Clearing isDefault on the current default promotes the remaining address so invariant holds.
+  const clearDefault = await api('PATCH', `/api/addresses/${secondAddress.id}`, {
+    token,
+    body: { isDefault: false },
+  });
+  assert.equal(clearDefault.status, 200);
+  assert.equal((clearDefault.body.data as { isDefault: boolean }).isDefault, false);
+
+  const listAfterClear = await api('GET', '/api/addresses', { token });
+  const afterClear = listAfterClear.body.data as Array<{ id: string; isDefault: boolean }>;
+  assert.equal(afterClear.filter((address) => address.isDefault).length, 1);
+  assert.equal(afterClear.find((address) => address.isDefault)?.id, firstAddress.id);
+
+  // Deleting the current default promotes the remaining address to default.
+  const del = await api('DELETE', `/api/addresses/${firstAddress.id}`, { token });
+  assert.equal(del.status, 200);
+
+  const listAfterDelete = await api('GET', '/api/addresses', { token });
+  const remaining = listAfterDelete.body.data as Array<{ id: string; isDefault: boolean }>;
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, secondAddress.id);
+  assert.equal(remaining[0].isDefault, true);
+
+  // Sending isDefault: false on the sole remaining address keeps it as default.
+  const soleUpdate = await api('PATCH', `/api/addresses/${secondAddress.id}`, {
+    token,
+    body: { isDefault: false },
+  });
+  assert.equal(soleUpdate.status, 200);
+  assert.equal((soleUpdate.body.data as { isDefault: boolean }).isDefault, true);
 });
 
 test('customer B cannot read/update/delete customer A addresses', async () => {
   const tokenA = await login('cust-a@test.dev');
   const tokenB = await login('cust-b@test.dev');
+  const empToken = await login('staff@test.dev');
   const list = await api('GET', '/api/addresses', { token: tokenA });
   const addressId = (list.body.data as Array<{ id: string }>)[0].id;
 
@@ -422,6 +479,7 @@ test('customer B cannot read/update/delete customer A addresses', async () => {
     (await api('PATCH', `/api/addresses/${addressId}/default`, { token: tokenB })).status,
     404,
   );
+  assert.equal((await api('GET', '/api/addresses', { token: empToken })).status, 403);
 });
 
 // ---------- Story 3.4/3.6: checkout + reservation ----------
@@ -512,8 +570,19 @@ test('checkout via a saved address snapshots shipping; later edits do not affect
 
   // Edit + delete the address afterwards: the snapshot must not change.
   await api('PATCH', `/api/addresses/${addressId}`, { token, body: { line1: 'ĐỔI ĐỊA CHỈ' } });
-  const detail = await api('GET', `/api/orders/${order.orderNo}`, { token });
-  assert.equal((detail.body.data as { shipping: Record<string, string> }).shipping.line1, SHIPPING.line1);
+  const detailAfterEdit = await api('GET', `/api/orders/${order.orderNo}`, { token });
+  assert.equal(
+    (detailAfterEdit.body.data as { shipping: Record<string, string> }).shipping.line1,
+    SHIPPING.line1,
+  );
+
+  const deleted = await api('DELETE', `/api/addresses/${addressId}`, { token });
+  assert.equal(deleted.status, 200);
+  const detailAfterDelete = await api('GET', `/api/orders/${order.orderNo}`, { token });
+  assert.equal(
+    (detailAfterDelete.body.data as { shipping: Record<string, string> }).shipping.line1,
+    SHIPPING.line1,
+  );
 });
 
 test('checkout revalidates stock at order creation time', async () => {

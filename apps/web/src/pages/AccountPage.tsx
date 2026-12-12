@@ -179,6 +179,7 @@ function DefaultAddressSection() {
     body = (
       <AddressForm
         submitting={submitting}
+        hideDefaultToggle
         onSubmit={(values) => void run(() => createAddress({ ...values, isDefault: true }))}
         onCancel={() => setCreating(false)}
       />
@@ -188,6 +189,7 @@ function DefaultAddressSection() {
       <AddressForm
         initial={defaultAddress}
         submitting={submitting}
+        hideDefaultToggle
         onSubmit={(values) => void run(() => updateAddress(defaultAddress.id, values))}
         onCancel={() => setEditing(false)}
       />

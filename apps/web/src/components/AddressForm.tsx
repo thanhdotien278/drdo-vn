@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { Address } from '../types/commerce';
+import { Button } from './ui';
 
 export interface AddressFormValues {
   fullName: string;
@@ -9,6 +10,7 @@ export interface AddressFormValues {
   ward: string;
   district: string;
   province: string;
+  isDefault: boolean;
 }
 
 const EMPTY_FORM: AddressFormValues = {
@@ -19,9 +21,10 @@ const EMPTY_FORM: AddressFormValues = {
   ward: '',
   district: '',
   province: '',
+  isDefault: false,
 };
 
-const FIELD_AUTOCOMPLETE: Record<keyof AddressFormValues, string> = {
+const FIELD_AUTOCOMPLETE: Record<keyof Omit<AddressFormValues, 'isDefault'>, string> = {
   fullName: 'name',
   phone: 'tel',
   line1: 'address-line1',
@@ -34,12 +37,19 @@ const FIELD_AUTOCOMPLETE: Record<keyof AddressFormValues, string> = {
 interface AddressFormProps {
   initial?: Address;
   submitting: boolean;
+  hideDefaultToggle?: boolean;
   onSubmit: (values: AddressFormValues) => void;
   onCancel: () => void;
 }
 
 /** Shared saved-address form — used by the address book and the profile page. */
-export function AddressForm({ initial, submitting, onSubmit, onCancel }: AddressFormProps) {
+export function AddressForm({
+  initial,
+  submitting,
+  hideDefaultToggle = false,
+  onSubmit,
+  onCancel,
+}: AddressFormProps) {
   const [values, setValues] = useState<AddressFormValues>(
     initial
       ? {
@@ -50,6 +60,7 @@ export function AddressForm({ initial, submitting, onSubmit, onCancel }: Address
           ward: initial.ward,
           district: initial.district,
           province: initial.province,
+          isDefault: initial.isDefault,
         }
       : EMPTY_FORM,
   );
@@ -62,7 +73,7 @@ export function AddressForm({ initial, submitting, onSubmit, onCancel }: Address
   const field = (
     id: string,
     label: string,
-    key: keyof AddressFormValues,
+    key: keyof Omit<AddressFormValues, 'isDefault'>,
     options: { required?: boolean; wide?: boolean } = {},
   ) => (
     <div className={options.wide ? 'form-field form-field--wide' : 'form-field'}>
@@ -86,13 +97,30 @@ export function AddressForm({ initial, submitting, onSubmit, onCancel }: Address
       {field('addr-ward', 'Phường/Xã', 'ward')}
       {field('addr-district', 'Quận/Huyện', 'district')}
       {field('addr-province', 'Tỉnh/Thành phố', 'province', { wide: true })}
-      <div className="address-form__actions">
-        <button type="submit" className="button button--primary" disabled={submitting}>
+      {!hideDefaultToggle ? (
+        <div className="form-field--wide pt-1">
+          <label
+            htmlFor="addr-default"
+            className="inline-flex items-center gap-2.5 cursor-pointer text-sm font-medium text-forest-deep select-none"
+          >
+            <input
+              id="addr-default"
+              type="checkbox"
+              className="h-4 w-4 accent-forest rounded border-border cursor-pointer"
+              checked={values.isDefault}
+              onChange={(event) => setValues({ ...values, isDefault: event.target.checked })}
+            />
+            <span>Đặt làm địa chỉ mặc định</span>
+          </label>
+        </div>
+      ) : null}
+      <div className="address-form__actions flex flex-wrap gap-2.5">
+        <Button type="submit" variant="primary" disabled={submitting}>
           {submitting ? 'Đang lưu…' : initial ? 'Lưu thay đổi' : 'Thêm địa chỉ'}
-        </button>
-        <button type="button" className="button button--outline" onClick={onCancel} disabled={submitting}>
+        </Button>
+        <Button type="button" variant="outline" onClick={onCancel} disabled={submitting}>
           Huỷ
-        </button>
+        </Button>
       </div>
     </form>
   );
