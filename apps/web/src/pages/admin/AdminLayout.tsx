@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { to: '/admin/coupons', label: 'Mã giảm giá' },
   { to: '/admin/reviews', label: 'Đánh giá' },
   { to: '/admin/banners', label: 'Banner' },
+  { to: '/admin/theme', label: 'Giao diện' },
   { to: '/admin/staff', label: 'Nhân sự' },
 ];
 

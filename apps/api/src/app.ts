@@ -16,6 +16,7 @@ import { createStaffOrderRouter } from './modules/orders/orderManagement.routes.
 import { promotionAdminRouter } from './modules/promotions/promotionAdmin.routes.js';
 import { reviewRouter } from './modules/reviews/review.routes.js';
 import { createStaffReviewRouter } from './modules/reviews/reviewModeration.routes.js';
+import { adminSettingsRouter, publicSettingsRouter } from './modules/settings/settings.routes.js';
 import { wishlistRouter } from './modules/wishlist/wishlist.routes.js';
 import { UPLOADS_ROOT } from './utils/uploads.js';
 
@@ -44,6 +45,7 @@ export function createApp(): Express {
   app.use('/api', wishlistRouter);
   app.use('/api', reviewRouter);
   app.use('/api', publicBannerRouter);
+  app.use('/api', publicSettingsRouter);
   // Epic 8 — customer loyalty summary/history.
   app.use('/api', loyaltyRouter);
   app.use('/api/employee', createStaffOrderRouter('employee'));
@@ -59,6 +61,7 @@ export function createApp(): Express {
   app.use('/api/admin', loyaltyAdminRouter);
   // Epic 9 — admin promotion/coupon management.
   app.use('/api/admin', promotionAdminRouter);
+  app.use('/api/admin', adminSettingsRouter);
   app.use('/api/admin', adminRouter);
 
   app.use(notFoundHandler);

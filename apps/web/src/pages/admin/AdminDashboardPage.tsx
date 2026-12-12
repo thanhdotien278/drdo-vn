@@ -2,12 +2,16 @@ import { Link } from 'react-router-dom';
 import { fetchAdminDashboard } from '../../api/admin';
 import { StateBlock } from '../../components/StateBlock';
 import { useAsync } from '../../hooks/useAsync';
+import { useTheme } from '../../theme/ThemeContext';
+import { getShopThemeMeta } from '../../theme/themes';
 import type { AdminDashboard } from '../../types/admin';
 import { formatVnd } from '../../utils/format';
 import { ORDER_STATUS_LABELS } from '../../utils/labels';
 
 export function AdminDashboardPage() {
   const dashboard = useAsync<AdminDashboard>(async () => (await fetchAdminDashboard()).data, []);
+  const { savedTheme } = useTheme();
+  const activeThemeMeta = getShopThemeMeta(savedTheme);
 
   if (dashboard.status === 'loading') {
     return (
@@ -54,6 +58,31 @@ export function AdminDashboardPage() {
           <p className="metric-card__value">{formatVnd(data.revenue.thisWeek)}</p>
         </div>
       </div>
+
+      <section className="checkout-panel" aria-labelledby="theme-heading">
+        <div className="theme-summary-card">
+          <div>
+            <h2 id="theme-heading">Giao diện cửa hàng</h2>
+            <div className="theme-summary-card__info">
+              <div className="theme-swatches" aria-hidden="true">
+                {activeThemeMeta.swatches.map((hex) => (
+                  <span
+                    key={hex}
+                    className="theme-swatch"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+              <span>
+                Đang áp dụng: <strong>{activeThemeMeta.name}</strong>
+              </span>
+            </div>
+          </div>
+          <Link className="button button--outline" to="/admin/theme">
+            Thay đổi giao diện
+          </Link>
+        </div>
+      </section>
 
       <section className="checkout-panel" aria-labelledby="status-heading">
         <h2 id="status-heading">Đơn hàng theo trạng thái</h2>

@@ -19,6 +19,7 @@ import { AdminProductsPage } from './pages/admin/AdminProductsPage';
 import { AdminReviewsPage } from './pages/admin/AdminReviewsPage';
 import { AdminStaffPage } from './pages/admin/AdminStaffPage';
 import { AdminTaxonomyPage } from './pages/admin/AdminTaxonomyPage';
+import { AdminThemePage } from './pages/admin/AdminThemePage';
 import { CartPage } from './pages/CartPage';
 import { CheckoutPage } from './pages/CheckoutPage';
 import { EmployeeOrderDetailPage } from './pages/EmployeeOrderDetailPage';
@@ -112,6 +113,7 @@ export function App() {
           <Route path="loyalty" element={<AdminLoyaltyTiersPage />} />
           <Route path="promotions" element={<AdminPromotionsPage />} />
           <Route path="coupons" element={<AdminCouponsPage />} />
+          <Route path="theme" element={<AdminThemePage />} />
           <Route path="staff" element={<AdminStaffPage />} />
         </Route>
         <Route path="login" element={<LoginPage />} />
