@@ -286,9 +286,6 @@ export function Layout() {
             <SearchForm />
             <CartLink />
             <AuthActions />
-            <Link className="button button--primary site-header__cta" to="/products">
-              Mua ngay
-            </Link>
           </div>
         </div>
       </header>

@@ -2654,10 +2654,6 @@ button {
 }
 
 @media (max-width: 480px) {
-  .site-header__cta {
-    display: none;
-  }
-
   .product-grid,
   .catalog-results .product-grid,
   .ingredients__list {
