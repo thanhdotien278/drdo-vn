@@ -1,5 +1,7 @@
 export interface CartProduct {
   id: string;
+  variantId: string;
+  variantLabel: string;
   name: string;
   slug: string;
   sku: string;
@@ -13,6 +15,8 @@ export interface CartProduct {
 
 export interface CartItem {
   id: string;
+  variantId?: string;
+  variantLabel?: string;
   product: CartProduct | null;
   qty: number;
   unitPrice: number;

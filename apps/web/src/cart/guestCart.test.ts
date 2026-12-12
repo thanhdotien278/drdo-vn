@@ -25,12 +25,14 @@ const store = new Map<string, string>();
   },
 };
 
-function product(id: string, price: number, stock = 10): CartProduct {
+function product(id: string, price: number, stock = 10, variantId = `${id}-v1`, variantLabel = '30ml'): CartProduct {
   return {
     id,
+    variantId,
+    variantLabel,
     name: `Product ${id}`,
     slug: `product-${id}`,
-    sku: `SKU-${id}`,
+    sku: `SKU-${variantId}`,
     imageUrl: '',
     imageAlt: '',
     effectivePrice: price,
@@ -42,31 +44,34 @@ function product(id: string, price: number, stock = 10): CartProduct {
 
 beforeEach(() => store.clear());
 
-test('guest adds multiple products; same product merges qty; survives reload', () => {
-  let cart = addGuestItem(product('a', 100_000), 2);
-  cart = addGuestItem(product('b', 50_000), 1);
-  cart = addGuestItem(product('a', 100_000), 1);
+test('guest adds multiple products and variants; same variant merges qty; different variants stay separate', () => {
+  let cart = addGuestItem(product('a', 100_000, 10, 'a-30ml', '30ml'), 2);
+  cart = addGuestItem(product('a', 150_000, 10, 'a-50ml', '50ml'), 1);
+  cart = addGuestItem(product('b', 50_000, 10, 'b-v1', 'Mặc định'), 1);
+  cart = addGuestItem(product('a', 100_000, 10, 'a-30ml', '30ml'), 1);
 
-  assert.equal(cart.items.length, 2);
-  assert.equal(cart.itemCount, 4);
-  assert.equal(cart.subtotal, 350_000);
-  assert.equal(cart.items[0].qty, 3, 'same product merges instead of duplicating');
+  assert.equal(cart.items.length, 3);
+  assert.equal(cart.itemCount, 5);
+  assert.equal(cart.subtotal, 500_000);
+  assert.equal(cart.items[0].qty, 3, 'same product+variant merges instead of duplicating');
+  assert.equal(cart.items[0].variantLabel, '30ml');
+  assert.equal(cart.items[1].variantLabel, '50ml');
 
   // Simulated page refresh: state comes back from localStorage.
   const reloaded = guestCart();
   assert.deepEqual(reloaded.items, cart.items);
-  assert.equal(reloaded.itemCount, 4);
+  assert.equal(reloaded.itemCount, 5);
 });
 
-test('guest updates quantity and removes items', () => {
-  addGuestItem(product('a', 100_000), 2);
-  addGuestItem(product('b', 50_000), 1);
+test('guest updates quantity and removes items by productId:variantId', () => {
+  addGuestItem(product('a', 100_000, 10, 'a-30ml', '30ml'), 2);
+  addGuestItem(product('a', 150_000, 10, 'a-50ml', '50ml'), 1);
 
-  const updated = updateGuestItem('a', 5);
+  const updated = updateGuestItem('a:a-30ml', 5);
   assert.equal(updated.items[0].qty, 5);
-  assert.equal(updated.subtotal, 550_000);
+  assert.equal(updated.subtotal, 650_000);
 
-  const removed = removeGuestItem('b');
+  const removed = removeGuestItem('a:a-50ml');
   assert.equal(removed.items.length, 1);
   assert.equal(removed.itemCount, 5);
 });
@@ -79,20 +84,20 @@ test('guest cart rejects quantity above available stock', () => {
   });
 });
 
-test('login merge replays guest items into the customer cart and clears storage', async () => {
-  addGuestItem(product('a', 100_000), 2);
-  addGuestItem(product('b', 50_000), 1);
+test('login merge replays guest variant items into the customer cart and clears storage', async () => {
+  addGuestItem(product('a', 100_000, 10, 'a-30ml', '30ml'), 2);
+  addGuestItem(product('a', 150_000, 10, 'a-50ml', '50ml'), 1);
 
-  const serverCart: Array<{ productId: string; qty: number }> = [];
+  const serverCart: Array<{ productId: string; variantId: string; qty: number }> = [];
   await mergeGuestCart(async (p, qty) => {
-    const existing = serverCart.find((item) => item.productId === p.id);
+    const existing = serverCart.find((item) => item.productId === p.id && item.variantId === p.variantId);
     if (existing) existing.qty += qty;
-    else serverCart.push({ productId: p.id, qty });
+    else serverCart.push({ productId: p.id, variantId: p.variantId, qty });
   });
 
   assert.deepEqual(serverCart, [
-    { productId: 'a', qty: 2 },
-    { productId: 'b', qty: 1 },
+    { productId: 'a', variantId: 'a-30ml', qty: 2 },
+    { productId: 'a', variantId: 'a-50ml', qty: 1 },
   ]);
   assert.equal(readGuestEntries().length, 0, 'guest cart clears after merge');
 });

@@ -25,7 +25,7 @@ function DetailBlock({ title, children }: { title: string; children: React.React
 
 export function ProductDetailPage() {
   const { slug = '' } = useParams();
-  const { setCart } = useCart();
+  const { setCart, openDrawer } = useCart();
   const [activeImage, setActiveImage] = useState(0);
   const [overrideImageUrl, setOverrideImageUrl] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
@@ -133,25 +133,10 @@ export function ProductDetailPage() {
     if (!displayInStock || adding) return;
     setCartMessage(null);
     setAdding(true);
-    const payload: ProductListItem = selectedVariant
-      ? {
-          ...data,
-          sku: selectedVariant.sku,
-          price: selectedVariant.price,
-          salePrice: selectedVariant.salePrice,
-          effectivePrice: selectedVariant.effectivePrice,
-          discountPercent: selectedVariant.discountPercent,
-          availableStock: selectedVariant.availableStock,
-          inStock: selectedVariant.inStock,
-          images: selectedVariant.imageUrl
-            ? [{ url: selectedVariant.imageUrl, alt: data.name, isPrimary: true }, ...data.images]
-            : data.images,
-        }
-      : data;
-
-    addCartItem(payload, qty)
+    addCartItem(data, qty, selectedVariant ?? undefined)
       .then(({ data: cart }) => {
         setCart(cart);
+        openDrawer();
         setCartMessage({ kind: 'ok', text: 'Đã thêm vào giỏ hàng.' });
       })
       .catch((err: unknown) => {

@@ -16,10 +16,11 @@ export function Drawer({ open, onClose, title, side = 'right', children }: Drawe
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const focusable = panel?.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.[0]?.focus();
+    const getFocusable = () =>
+      panel?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      );
+    getFocusable()?.[0]?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -27,6 +28,7 @@ export function Drawer({ open, onClose, title, side = 'right', children }: Drawe
         onClose();
         return;
       }
+      const focusable = getFocusable();
       if (event.key === 'Tab' && focusable && focusable.length > 0) {
         const first = focusable[0];
         const last = focusable[focusable.length - 1];

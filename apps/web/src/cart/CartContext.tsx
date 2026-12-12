@@ -18,6 +18,9 @@ interface CartContextValue {
   /** 'loading' while the first cart fetch for the signed-in customer runs. */
   status: 'loading' | 'ready';
   itemCount: number;
+  drawerOpen: boolean;
+  openDrawer: () => void;
+  closeDrawer: () => void;
   /** Replaces local state with a cart returned by a mutation response. */
   setCart: (cart: Cart) => void;
   refresh: () => Promise<void>;
@@ -36,6 +39,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const [cart, setCartState] = useState<Cart | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready'>('ready');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const openDrawer = useCallback(() => setDrawerOpen(true), []);
+  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const refresh = useCallback(async () => {
     try {
@@ -48,7 +55,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const mergeRef = useRef<Promise<void> | null>(null);
   const mergeGuestCart = useCallback((): Promise<void> => {
-    mergeRef.current ??= mergeEntries(addCartItem)
+    mergeRef.current ??= mergeEntries((product, qty) => addCartItem(product, qty, undefined, true))
       .then(() => refresh())
       .finally(() => {
         mergeRef.current = null;
@@ -70,8 +77,18 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const setCart = useCallback((next: Cart) => setCartState(next), []);
 
   const value = useMemo<CartContextValue>(
-    () => ({ cart, status, itemCount: cart?.itemCount ?? 0, setCart, refresh, mergeGuestCart }),
-    [cart, status, setCart, refresh, mergeGuestCart],
+    () => ({
+      cart,
+      status,
+      itemCount: cart?.itemCount ?? 0,
+      drawerOpen,
+      openDrawer,
+      closeDrawer,
+      setCart,
+      refresh,
+      mergeGuestCart,
+    }),
+    [cart, status, drawerOpen, openDrawer, closeDrawer, setCart, refresh, mergeGuestCart],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

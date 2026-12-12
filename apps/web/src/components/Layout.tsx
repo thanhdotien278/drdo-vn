@@ -11,6 +11,7 @@ import { useCart } from '../cart/CartContext';
 import type { AuthUser } from '../types/auth';
 import { ACCOUNT_NAV_ITEMS, type AccountNavIcon } from './accountNav';
 import { BrandLogo } from './BrandLogo';
+import { CartDrawer } from './CartDrawer';
 import { Button, Drawer, buttonClasses } from './ui';
 
 function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
@@ -56,16 +57,17 @@ function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
 
 function CartLink() {
   const { user, status } = useAuth();
-  const { itemCount } = useCart();
+  const { itemCount, openDrawer } = useCart();
 
   if (status === 'loading' || (user && !user.roles.includes('customer'))) {
     return null;
   }
 
   return (
-    <Link
+    <button
+      type="button"
+      onClick={openDrawer}
       className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-forest-deep hover:border-forest hover:bg-sage-50 transition-colors"
-      to="/cart"
       aria-label={itemCount > 0 ? `Giỏ hàng, ${itemCount} sản phẩm` : 'Giỏ hàng'}
     >
       <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -84,7 +86,7 @@ function CartLink() {
           {itemCount}
         </span>
       ) : null}
-    </Link>
+    </button>
   );
 }
 
@@ -477,6 +479,7 @@ export function Layout() {
           </div>
         </div>
       </footer>
+      <CartDrawer />
     </div>
   );
 }

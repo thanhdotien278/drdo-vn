@@ -103,6 +103,7 @@ before(async () => {
     BrandModel.deleteMany({}),
     CategoryModel.deleteMany({}),
   ]);
+  await CartItemModel.syncIndexes();
 
   const passwordHash = await hashPassword(PASSWORD);
   for (const email of ['cust-a@test.dev', 'cust-b@test.dev', 'cust-c@test.dev']) {
@@ -119,6 +120,13 @@ before(async () => {
     passwordHash,
     fullName: 'Test Staff',
     roles: ['employee'],
+    status: 'active',
+  });
+  await UserModel.create({
+    email: 'admin@test.dev',
+    passwordHash,
+    fullName: 'Test Admin',
+    roles: ['admin'],
     status: 'active',
   });
 
@@ -178,17 +186,19 @@ test('anonymous requests to cart/address/order APIs return 401', async () => {
   }
 });
 
-test('employee cannot use customer cart/address/order APIs (403)', async () => {
-  const token = await login('staff@test.dev');
-  for (const [method, path] of [
-    ['GET', '/api/cart'],
-    ['POST', '/api/cart/items'],
-    ['GET', '/api/addresses'],
-    ['GET', '/api/orders'],
-    ['POST', '/api/orders'],
-  ] as const) {
-    const res = await api(method, path, method === 'GET' ? { token } : { token, body: {} });
-    assert.equal(res.status, 403, `${method} ${path} should reject employees`);
+test('employee and admin cannot use customer cart/address/order APIs (403)', async () => {
+  for (const email of ['staff@test.dev', 'admin@test.dev']) {
+    const token = await login(email);
+    for (const [method, path] of [
+      ['GET', '/api/cart'],
+      ['POST', '/api/cart/items'],
+      ['GET', '/api/addresses'],
+      ['GET', '/api/orders'],
+      ['POST', '/api/orders'],
+    ] as const) {
+      const res = await api(method, path, method === 'GET' ? { token } : { token, body: {} });
+      assert.equal(res.status, 403, `${email} ${method} ${path} should be rejected`);
+    }
   }
 });
 
@@ -249,6 +259,103 @@ test('update quantity and remove item recalculate totals', async () => {
   const afterCart = removed.body.data as { subtotal: number; items: unknown[] };
   assert.equal(afterCart.items.length, 1);
   assert.equal(afterCart.subtotal, products.serum.price * 3);
+});
+
+test('cart separates different variants of the same product, rejects inactive variant & variant stock overflow', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { BrandModel } = await import('../../models/Brand.js');
+  const { CategoryModel } = await import('../../models/Category.js');
+
+  const brand = await BrandModel.findOne({ slug: 'test-brand' }).exec();
+  const category = await CategoryModel.findOne({ slug: 'test-category' }).exec();
+  const multi = await ProductModel.create({
+    name: 'Multi Variant Cream',
+    slug: 'multi-variant-cream',
+    sku: 'MVC-30',
+    price: 300_000,
+    category: category!._id,
+    brand: brand!._id,
+    variants: [
+      { sku: 'MVC-30', label: '30ml', price: 300_000, salePrice: 270_000, stockOnHand: 5, isActive: true, displayOrder: 0 },
+      { sku: 'MVC-50', label: '50ml', price: 450_000, salePrice: null, stockOnHand: 2, isActive: true, displayOrder: 1 },
+      { sku: 'MVC-100', label: '100ml', price: 800_000, salePrice: null, stockOnHand: 10, isActive: false, displayOrder: 2 },
+    ],
+  });
+
+  const v30 = String(multi.variants[0]._id);
+  const v50 = String(multi.variants[1]._id);
+  const v100 = String(multi.variants[2]._id);
+
+  const token = await login('cust-c@test.dev');
+  const res1 = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v30, qty: 2 },
+  });
+  assert.equal(res1.status, 201);
+
+  const res2 = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v50, qty: 1 },
+  });
+  assert.equal(res2.status, 201);
+
+  const cart = res2.body.data as {
+    items: Array<{ id: string; variantId: string; variantLabel: string; qty: number; unitPrice: number }>;
+    itemCount: number;
+    subtotal: number;
+  };
+  assert.equal(cart.items.length, 2, 'two variants of same product stay separate');
+  assert.equal(cart.itemCount, 3);
+  assert.equal(cart.subtotal, 270_000 * 2 + 450_000);
+  assert.equal(cart.items[0].variantLabel, '30ml');
+  assert.equal(cart.items[1].variantLabel, '50ml');
+
+  // Adding same variant again merges qty
+  const resMerge = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v30, qty: 1 },
+  });
+  assert.equal(resMerge.status, 201);
+  assert.equal((resMerge.body.data as typeof cart).items.length, 2);
+  assert.equal((resMerge.body.data as typeof cart).items[0].qty, 3);
+
+  // Inactive variant rejected
+  const resInactive = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v100, qty: 1 },
+  });
+  assert.equal(resInactive.status, 400);
+  assert.equal(errorCode(resInactive.body), 'PRODUCT_UNAVAILABLE');
+
+  // Exceeding variant stock rejected on POST and PATCH
+  const resOver = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v50, qty: 2 },
+  });
+  assert.equal(resOver.status, 400);
+  assert.equal(errorCode(resOver.body), 'INSUFFICIENT_STOCK');
+
+  const v50Item = cart.items.find((item) => item.variantId === v50)!;
+  const resPatchOver = await api('PATCH', `/api/cart/items/${v50Item.id}`, {
+    token,
+    body: { qty: 3 },
+  });
+  assert.equal(resPatchOver.status, 400);
+  assert.equal(errorCode(resPatchOver.body), 'INSUFFICIENT_STOCK');
+
+  // clampToStock clamps merged quantity to availableStock
+  const resClamp = await api('POST', '/api/cart/items', {
+    token,
+    body: { productId: String(multi._id), variantId: v50, qty: 5, clampToStock: true },
+  });
+  assert.equal(resClamp.status, 201);
+  const clampedItem = (resClamp.body.data as typeof cart).items.find((i) => i.variantId === v50)!;
+  assert.equal(clampedItem.qty, 2);
+
+  // Cleanup cart items for cust-c so later checkout tests aren't affected
+  for (const item of cart.items) {
+    await api('DELETE', `/api/cart/items/${item.id}`, { token });
+  }
 });
 
 test('customer B cannot touch customer A cart items', async () => {

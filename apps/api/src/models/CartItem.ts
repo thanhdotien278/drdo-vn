@@ -9,6 +9,7 @@ const cartItemSchema = new Schema(
   {
     cartId: { type: Schema.Types.ObjectId, ref: 'Cart', required: true, index: true },
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    variantId: { type: Schema.Types.ObjectId, required: true },
     qty: { type: Number, required: true, min: 1 },
     unitPriceSnapshot: { type: Number, required: true, min: 0 },
     addedAt: { type: Date, required: true, default: () => new Date() },
@@ -16,7 +17,7 @@ const cartItemSchema = new Schema(
   { timestamps: false },
 );
 
-cartItemSchema.index({ cartId: 1, productId: 1 }, { unique: true });
+cartItemSchema.index({ cartId: 1, productId: 1, variantId: 1 }, { unique: true });
 
 export type CartItem = InferSchemaType<typeof cartItemSchema>;
 export type CartItemDocument = HydratedDocument<CartItem>;

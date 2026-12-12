@@ -50,6 +50,9 @@ function CartItemRow({
             {item.product?.name ?? 'Sản phẩm không còn tồn tại'}
           </Link>
         </h3>
+        {item.product?.variantLabel ?? item.variantLabel ? (
+          <p className="muted">Phân loại: {item.product?.variantLabel ?? item.variantLabel}</p>
+        ) : null}
         {item.product ? <p className="muted">SKU: {item.product.sku}</p> : null}
         <p className="price price--current">{formatVnd(item.unitPrice)}</p>
         {warning ? (
@@ -208,6 +211,9 @@ export function CartPage() {
             className="button button--primary button--lg button--full"
             to="/checkout"
             aria-disabled={hasUnavailable}
+            onClick={(e) => {
+              if (hasUnavailable) e.preventDefault();
+            }}
           >
             Tiến hành thanh toán
           </Link>

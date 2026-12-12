@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { z } from 'zod';
 import { CartModel, type CartDocument } from '../../models/Cart.js';
 import { CartItemModel, type CartItemDocument } from '../../models/CartItem.js';
-import { ProductModel, type ProductDocument } from '../../models/Product.js';
+import { ProductModel, type ProductDocument, type ProductVariant } from '../../models/Product.js';
 import { ApiError } from '../../utils/apiError.js';
 import { parseInput } from '../../utils/validate.js';
 import { toCartDto, toCartItemDto, type CartDto } from './cart.dto.js';
@@ -11,7 +11,9 @@ const MAX_QTY_PER_ITEM = 999;
 
 const addItemSchema = z.object({
   productId: z.string().trim().min(1),
+  variantId: z.string().trim().min(1).optional(),
   qty: z.coerce.number().int().min(1).max(MAX_QTY_PER_ITEM).default(1),
+  clampToStock: z.boolean().optional(),
 });
 
 const updateItemSchema = z.object({
@@ -27,6 +29,10 @@ export async function getOrCreateCart(userId: string): Promise<CartDocument> {
   ).exec();
 }
 
+function variantAvailableStock(variant: ProductVariant): number {
+  return Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0));
+}
+
 function purchasableProduct(product: ProductDocument | null): ProductDocument {
   if (!product || !product.isActive || product.isDeleted) {
     throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Sản phẩm không còn kinh doanh');
@@ -34,11 +40,34 @@ function purchasableProduct(product: ProductDocument | null): ProductDocument {
   return product;
 }
 
-function assertWithinStock(product: ProductDocument, qty: number): void {
-  const availableStock = Math.max(0, product.stockOnHand - product.stockReserved);
+function resolveVariant(product: ProductDocument, variantId?: string): ProductVariant {
+  if (variantId !== undefined) {
+    if (!Types.ObjectId.isValid(variantId)) {
+      throw ApiError.badRequest('Phân loại sản phẩm không hợp lệ');
+    }
+    const found = product.variants.find((v) => String(v._id) === variantId);
+    if (!found || found.isActive === false) {
+      throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Phân loại sản phẩm không còn kinh doanh');
+    }
+    return found;
+  }
+
+  // Fallback for callers that omit variantId (e.g. wishlist move-to-cart).
+  const activeVariants = product.variants.filter((v) => v.isActive !== false);
+  const inStockActive = activeVariants.find((v) => variantAvailableStock(v) > 0);
+  const fallback = inStockActive ?? activeVariants[0];
+  if (!fallback) {
+    throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Phân loại sản phẩm không còn kinh doanh');
+  }
+  return fallback;
+}
+
+function assertWithinStock(product: ProductDocument, variant: ProductVariant, qty: number): void {
+  const availableStock = variantAvailableStock(variant);
   if (qty > availableStock) {
     throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
       productId: String(product._id),
+      variantId: String(variant._id),
       availableStock,
     });
   }
@@ -82,21 +111,31 @@ export async function addCartItem(userId: string, input: unknown): Promise<CartD
 
   const cart = await getOrCreateCart(userId);
   const product = purchasableProduct(await ProductModel.findById(data.productId).exec());
+  const variant = resolveVariant(product, data.variantId);
 
-  const existing = await CartItemModel.findOne({ cartId: cart._id, productId: product._id }).exec();
+  const existing = await CartItemModel.findOne({
+    cartId: cart._id,
+    productId: product._id,
+    variantId: variant._id,
+  }).exec();
   const nextQty = (existing?.qty ?? 0) + data.qty;
-  assertWithinStock(product, nextQty);
+  const availableStock = variantAvailableStock(variant);
+  const finalQty =
+    data.clampToStock && availableStock > 0 ? Math.min(nextQty, availableStock) : nextQty;
+  assertWithinStock(product, variant, finalQty);
 
+  const unitPrice = variant.effectivePrice ?? variant.price;
   if (existing) {
-    existing.qty = nextQty;
-    existing.unitPriceSnapshot = product.effectivePrice ?? product.price;
+    existing.qty = finalQty;
+    existing.unitPriceSnapshot = unitPrice;
     await existing.save();
   } else {
     await CartItemModel.create({
       cartId: cart._id,
       productId: product._id,
-      qty: data.qty,
-      unitPriceSnapshot: product.effectivePrice ?? product.price,
+      variantId: variant._id,
+      qty: finalQty,
+      unitPriceSnapshot: unitPrice,
     });
   }
 
@@ -120,10 +159,14 @@ export async function updateCartItem(
   }
 
   const product = purchasableProduct(await ProductModel.findById(item.productId).exec());
-  assertWithinStock(product, data.qty);
+  const variant = resolveVariant(product, item.variantId ? String(item.variantId) : undefined);
+  assertWithinStock(product, variant, data.qty);
 
+  if (!item.variantId) {
+    item.variantId = variant._id;
+  }
   item.qty = data.qty;
-  item.unitPriceSnapshot = product.effectivePrice ?? product.price;
+  item.unitPriceSnapshot = variant.effectivePrice ?? variant.price;
   await item.save();
 
   return buildCartDto(cart);

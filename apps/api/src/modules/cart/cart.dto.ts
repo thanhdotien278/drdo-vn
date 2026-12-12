@@ -1,8 +1,10 @@
 import type { CartItemDocument } from '../../models/CartItem.js';
-import { primaryImage, productDerived, type ProductDocument } from '../../models/Product.js';
+import { primaryImage, type ProductDocument, type ProductVariant } from '../../models/Product.js';
 
 export interface CartItemProductDto {
   id: string;
+  variantId: string;
+  variantLabel: string;
   name: string;
   slug: string;
   sku: string;
@@ -12,12 +14,14 @@ export interface CartItemProductDto {
   effectivePrice: number;
   availableStock: number;
   inStock: boolean;
-  /** False when the product was deactivated/hidden after being added. */
+  /** False when the product or variant was deactivated/hidden after being added. */
   purchasable: boolean;
 }
 
 export interface CartItemDto {
   id: string;
+  variantId: string;
+  variantLabel: string;
   product: CartItemProductDto | null;
   qty: number;
   unitPrice: number;
@@ -31,27 +35,50 @@ export interface CartDto {
   subtotal: number;
 }
 
+function findVariant(product: ProductDocument, variantId: unknown): ProductVariant | undefined {
+  if (variantId) {
+    const target = String(variantId);
+    return product.variants.find((v) => String(v._id) === target);
+  }
+  return product.variants.find((v) => v.isActive !== false) ?? product.variants[0];
+}
+
 export function toCartItemDto(
   item: CartItemDocument,
   product: ProductDocument | null,
 ): CartItemDto {
   const unitPrice = item.unitPriceSnapshot;
   const image = product ? primaryImage(product) : undefined;
+  const variant = product ? findVariant(product, item.variantId) : undefined;
+  const availableStock = variant
+    ? Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0))
+    : 0;
+  const variantId = variant ? String(variant._id) : item.variantId ? String(item.variantId) : '';
+  const variantLabel = variant?.label ?? '';
+
   return {
     id: String(item._id),
+    variantId,
+    variantLabel,
     qty: item.qty,
     unitPrice,
     lineTotal: unitPrice * item.qty,
     product: product
       ? {
           id: String(product._id),
+          variantId,
+          variantLabel,
           name: product.name,
           slug: product.slug,
-          sku: product.sku,
-          imageUrl: image?.url ?? '',
+          sku: variant?.sku ?? product.sku,
+          imageUrl: (variant?.imageUrl && variant.imageUrl.trim()) || image?.url || '',
           imageAlt: image?.alt ?? product.name,
-          ...productDerived(product),
-          purchasable: product.isActive && !product.isDeleted,
+          effectivePrice: variant ? (variant.effectivePrice ?? variant.price) : unitPrice,
+          availableStock,
+          inStock: availableStock > 0,
+          purchasable: Boolean(
+            product.isActive && !product.isDeleted && variant && variant.isActive !== false,
+          ),
         }
       : null,
   };
