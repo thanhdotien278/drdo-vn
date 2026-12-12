@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
 
 /**
@@ -170,6 +172,18 @@ test('create requires an image and enforces the shared upload rules', async () =
   const tooLarge = await api('POST', '/api/admin/banners', { token: adminToken, formData: big });
   assert.equal(tooLarge.status, 400);
   assert.equal(errorCode(tooLarge.body), 'FILE_TOO_LARGE');
+
+  const badLink = await api('POST', '/api/admin/banners', {
+    token: adminToken,
+    formData: bannerForm({ linkUrl: 'javascript:alert(1)' }),
+  });
+  assert.equal(badLink.status, 400, 'javascript: linkUrl must be rejected');
+
+  const protoRelativeLink = await api('POST', '/api/admin/banners', {
+    token: adminToken,
+    formData: bannerForm({ linkUrl: '//evil.com' }),
+  });
+  assert.equal(protoRelativeLink.status, 400, 'protocol-relative // linkUrl must be rejected');
 });
 
 test('admin creates banners; images land under /uploads/banners', async () => {
@@ -178,8 +192,15 @@ test('admin creates banners; images land under /uploads/banners', async () => {
 
   const a = await create({ title: 'Banner A', subtitle: 'Đang chạy', linkUrl: '/products', displayOrder: '1' });
   assert.equal(a.status, 201, JSON.stringify(a.body));
-  bannerA = (a.body.data as AdminBanner).id;
-  assert.ok((a.body.data as AdminBanner).imageUrl.startsWith('/uploads/banners/'));
+  const createdA = a.body.data as AdminBanner;
+  bannerA = createdA.id;
+  assert.ok(createdA.imageUrl.startsWith('/uploads/banners/'));
+  assert.ok(createdA.imageUrl.endsWith('.webp'), 'uploaded banner must be saved as .webp');
+
+  const { uploadsDir } = await import('../../utils/uploads.js');
+  const diskBytes = await readFile(path.join(uploadsDir('banners'), path.basename(createdA.imageUrl)));
+  assert.equal(diskBytes.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(diskBytes.subarray(8, 12).toString('ascii'), 'WEBP');
 
   const b = await create({
     title: 'Banner B',
@@ -286,6 +307,35 @@ test('deactivate hides a banner; invalid ranges and deleted rows are rejected', 
     ),
   });
   assert.equal(badRange.status, 400, 'startAt after endAt must be rejected');
+
+  // Set valid schedule on bannerA, then test partial PATCH conflicts and clearing schedule.
+  const validStart = new Date(Date.now() - DAY).toISOString();
+  const validEnd = new Date(Date.now() + 2 * DAY).toISOString();
+  const setWindow = await api('PATCH', `/api/admin/banners/${bannerA}`, {
+    token: adminToken,
+    formData: bannerForm({ startAt: validStart, endAt: validEnd }, false),
+  });
+  assert.equal(setWindow.status, 200);
+
+  const partialBadEnd = await api('PATCH', `/api/admin/banners/${bannerA}`, {
+    token: adminToken,
+    formData: bannerForm({ endAt: new Date(Date.now() - 2 * DAY).toISOString() }, false),
+  });
+  assert.equal(partialBadEnd.status, 400, 'partial endAt before stored startAt must be rejected');
+
+  const partialBadStart = await api('PATCH', `/api/admin/banners/${bannerA}`, {
+    token: adminToken,
+    formData: bannerForm({ startAt: new Date(Date.now() + 3 * DAY).toISOString() }, false),
+  });
+  assert.equal(partialBadStart.status, 400, 'partial startAt after stored endAt must be rejected');
+
+  const cleared = await api('PATCH', `/api/admin/banners/${bannerA}`, {
+    token: adminToken,
+    formData: bannerForm({ startAt: '', endAt: '' }, false),
+  });
+  assert.equal(cleared.status, 200);
+  assert.equal((cleared.body.data as AdminBanner).startAt, null);
+  assert.equal((cleared.body.data as AdminBanner).endAt, null);
 });
 
 test('soft delete hides the banner from public and the default admin list', async () => {

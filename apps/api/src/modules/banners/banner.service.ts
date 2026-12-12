@@ -23,12 +23,24 @@ const booleanField = z
   .union([z.boolean(), z.enum(['true', 'false'])])
   .transform((value) => value === true || value === 'true');
 
+const safeLinkUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (val) =>
+      val === '' ||
+      (val.startsWith('/') && !val.startsWith('//')) ||
+      /^https?:\/\//i.test(val),
+    { message: 'Liên kết phải bắt đầu bằng /, http:// hoặc https://' },
+  );
+
 const bannerFieldsSchema = z
   .object({
     title: z.string().trim().max(200).optional().default(''),
     subtitle: z.string().trim().max(500).optional().default(''),
     imageAlt: z.string().trim().max(200).optional().default(''),
-    linkUrl: z.string().trim().max(500).optional().default(''),
+    linkUrl: safeLinkUrl.optional().default(''),
     displayOrder: z.coerce.number().int().min(0).max(100_000).optional().default(0),
     startAt: nullableDate.optional().default(null),
     endAt: nullableDate.optional().default(null),
@@ -44,7 +56,7 @@ const bannerUpdateSchema = z
     title: z.string().trim().max(200).optional(),
     subtitle: z.string().trim().max(500).optional(),
     imageAlt: z.string().trim().max(200).optional(),
-    linkUrl: z.string().trim().max(500).optional(),
+    linkUrl: safeLinkUrl.optional(),
     displayOrder: z.coerce.number().int().min(0).max(100_000).optional(),
     startAt: nullableDate.optional(),
     endAt: nullableDate.optional(),
@@ -173,6 +185,12 @@ export async function updateAdminBanner(
   const banner = await findBanner(id);
   if (banner.isDeleted) {
     throw new ApiError(409, 'BANNER_DELETED', 'Banner đã bị xóa');
+  }
+
+  const nextStartAt = data.startAt !== undefined ? data.startAt : banner.startAt;
+  const nextEndAt = data.endAt !== undefined ? data.endAt : banner.endAt;
+  if (nextStartAt && nextEndAt && nextStartAt > nextEndAt) {
+    throw ApiError.badRequest('Ngày bắt đầu phải trước ngày kết thúc');
   }
 
   const previousValue: Record<string, unknown> = {};

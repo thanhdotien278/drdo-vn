@@ -9,6 +9,20 @@ import {
 } from '../../api/banners';
 import { Pagination } from '../../components/Pagination';
 import { StateBlock } from '../../components/StateBlock';
+import {
+  Badge,
+  Button,
+  Dialog,
+  Input,
+  Select,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  type BadgeVariant,
+} from '../../components/ui';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminBanner } from '../../types/engagement';
 import type { PageMeta } from '../../types/catalog';
@@ -27,8 +41,23 @@ function toLocalInput(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function toIso(local: string): string | undefined {
-  return local ? new Date(local).toISOString() : undefined;
+function toIso(local: string): string {
+  if (!local) return '';
+  const date = new Date(local);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
+function getBannerScheduleStatus(banner: AdminBanner): { label: string; variant: BadgeVariant } {
+  if (banner.isDeleted) return { label: 'Đã xóa', variant: 'sale' };
+  if (!banner.isActive) return { label: 'Đang ẩn', variant: 'default' };
+  const now = Date.now();
+  if (banner.startAt && new Date(banner.startAt).getTime() > now) {
+    return { label: 'Chờ lịch', variant: 'gold' };
+  }
+  if (banner.endAt && new Date(banner.endAt).getTime() < now) {
+    return { label: 'Hết hạn', variant: 'outline' };
+  }
+  return { label: 'Đang chạy', variant: 'forest' };
 }
 
 interface BannerFormState {
@@ -66,7 +95,7 @@ function fromBanner(banner: AdminBanner): BannerFormState {
   };
 }
 
-/** Story 7.5 — admin banner management: create/edit/reorder/activate/delete with image upload. */
+/** Story 6.3 — admin banner management: create/edit/reorder/activate/delete with .webp upload & schedule. */
 export function AdminBannersPage() {
   const [status, setStatus] = useState<BannerStatusFilter>('all');
   const [page, setPage] = useState(1);
@@ -76,6 +105,7 @@ export function AdminBannersPage() {
   const [form, setForm] = useState<BannerFormState>(EMPTY_FORM);
   const [image, setImage] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AdminBanner | null>(null);
 
   const banners = useAsync<{ items: AdminBanner[]; meta: PageMeta }>(
     () => fetchAdminBanners({ status, page }),
@@ -83,6 +113,7 @@ export function AdminBannersPage() {
   );
 
   function openCreate() {
+    setActionError(null);
     setEditing(null);
     setForm(EMPTY_FORM);
     setImage(null);
@@ -90,6 +121,7 @@ export function AdminBannersPage() {
   }
 
   function openEdit(banner: AdminBanner) {
+    setActionError(null);
     setEditing(banner);
     setForm(fromBanner(banner));
     setImage(null);
@@ -108,6 +140,7 @@ export function AdminBannersPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setActionError(null);
     setSubmitting(true);
     const fields = {
       title: form.title,
@@ -137,122 +170,106 @@ export function AdminBannersPage() {
   }
 
   return (
-    <div className="page admin-page">
-      <div className="admin-page__header">
-        <h1>Banner trang chủ</h1>
-        <button type="button" className="button button--primary" onClick={openCreate}>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-2xl font-semibold text-forest-deep m-0">Banner trang chủ</h1>
+        <Button variant="primary" onClick={openCreate}>
           Thêm banner
-        </button>
+        </Button>
       </div>
 
-      <div className="staff-toolbar">
-        <div className="form-field">
-          <label htmlFor="banner-status-filter">Trạng thái</label>
-          <select
-            id="banner-status-filter"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value as BannerStatusFilter);
-              setPage(1);
-            }}
-          >
-            {STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="flex flex-wrap items-end gap-4">
+        <Select
+          id="banner-status-filter"
+          label="Trạng thái"
+          wrapperClassName="min-w-[200px]"
+          value={status}
+          options={STATUS_OPTIONS}
+          onChange={(event) => {
+            setStatus(event.target.value as BannerStatusFilter);
+            setPage(1);
+          }}
+        />
       </div>
 
       {actionError ? (
-        <p className="error-text" role="alert">
+        <p className="rounded-[10px] border border-danger/30 bg-danger/10 px-4 py-2.5 text-sm font-medium text-danger" role="alert">
           {actionError}
         </p>
       ) : null}
 
       {formOpen ? (
-        <form className="banner-form admin-panel" onSubmit={handleSubmit}>
-          <h2>{editing ? 'Sửa banner' : 'Thêm banner'}</h2>
-          <div className="form-grid">
-            <div className="form-field">
-              <label htmlFor="banner-title">Tiêu đề</label>
-              <input
-                id="banner-title"
-                value={form.title}
-                maxLength={200}
-                onChange={(event) => setForm({ ...form, title: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-subtitle">Phụ đề</label>
-              <input
-                id="banner-subtitle"
-                value={form.subtitle}
-                maxLength={500}
-                onChange={(event) => setForm({ ...form, subtitle: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-link">Liên kết (ví dụ /products)</label>
-              <input
-                id="banner-link"
-                value={form.linkUrl}
-                maxLength={500}
-                onChange={(event) => setForm({ ...form, linkUrl: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-alt">Mô tả ảnh</label>
-              <input
-                id="banner-alt"
-                value={form.imageAlt}
-                maxLength={200}
-                onChange={(event) => setForm({ ...form, imageAlt: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-order">Thứ tự hiển thị</label>
-              <input
-                id="banner-order"
-                type="number"
-                min={0}
-                value={form.displayOrder}
-                onChange={(event) => setForm({ ...form, displayOrder: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-image">Ảnh banner {editing ? '(để trống nếu giữ ảnh cũ)' : ''}</label>
-              <input
-                id="banner-image"
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
-                onChange={(event) => setImage(event.target.files?.[0] ?? null)}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-start">Bắt đầu hiển thị</label>
-              <input
-                id="banner-start"
-                type="datetime-local"
-                value={form.startAt}
-                onChange={(event) => setForm({ ...form, startAt: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="banner-end">Kết thúc hiển thị</label>
-              <input
-                id="banner-end"
-                type="datetime-local"
-                value={form.endAt}
-                onChange={(event) => setForm({ ...form, endAt: event.target.value })}
-              />
-            </div>
-            <div className="form-field">
-              <label className="checkbox" htmlFor="banner-active">
+        <form
+          className="rounded-[14px] border border-border bg-surface p-6 shadow-xs space-y-5"
+          onSubmit={handleSubmit}
+        >
+          <h2 className="font-display text-lg font-semibold text-forest-deep m-0">
+            {editing ? 'Sửa banner' : 'Thêm banner'}
+          </h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <Input
+              id="banner-title"
+              label="Tiêu đề"
+              value={form.title}
+              maxLength={200}
+              onChange={(event) => setForm({ ...form, title: event.target.value })}
+            />
+            <Input
+              id="banner-subtitle"
+              label="Phụ đề"
+              value={form.subtitle}
+              maxLength={500}
+              onChange={(event) => setForm({ ...form, subtitle: event.target.value })}
+            />
+            <Input
+              id="banner-link"
+              label="Liên kết (ví dụ /products)"
+              value={form.linkUrl}
+              maxLength={500}
+              onChange={(event) => setForm({ ...form, linkUrl: event.target.value })}
+            />
+            <Input
+              id="banner-alt"
+              label="Mô tả ảnh"
+              value={form.imageAlt}
+              maxLength={200}
+              onChange={(event) => setForm({ ...form, imageAlt: event.target.value })}
+            />
+            <Input
+              id="banner-order"
+              label="Thứ tự hiển thị"
+              type="number"
+              min={0}
+              value={form.displayOrder}
+              onChange={(event) => setForm({ ...form, displayOrder: event.target.value })}
+            />
+            <Input
+              id="banner-image"
+              label={`Ảnh banner ${editing ? '(để trống nếu giữ ảnh cũ)' : ''}`}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+            />
+            <Input
+              id="banner-start"
+              label="Bắt đầu hiển thị"
+              type="datetime-local"
+              value={form.startAt}
+              onChange={(event) => setForm({ ...form, startAt: event.target.value })}
+            />
+            <Input
+              id="banner-end"
+              label="Kết thúc hiển thị"
+              type="datetime-local"
+              value={form.endAt}
+              onChange={(event) => setForm({ ...form, endAt: event.target.value })}
+            />
+            <div className="flex items-end pb-2">
+              <label className="inline-flex items-center gap-2 text-sm font-medium text-forest-deep cursor-pointer" htmlFor="banner-active">
                 <input
                   id="banner-active"
                   type="checkbox"
+                  className="h-4 w-4 accent-forest"
                   checked={form.isActive}
                   onChange={(event) => setForm({ ...form, isActive: event.target.checked })}
                 />
@@ -260,20 +277,20 @@ export function AdminBannersPage() {
               </label>
             </div>
           </div>
-          <div className="admin-form__actions">
-            <button type="submit" className="button button--primary" disabled={submitting}>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Button type="submit" variant="primary" disabled={submitting}>
               {submitting ? 'Đang lưu…' : 'Lưu banner'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="link-button"
+              variant="ghost"
               onClick={() => {
                 setFormOpen(false);
                 setEditing(null);
               }}
             >
               Hủy
-            </button>
+            </Button>
           </div>
         </form>
       ) : null}
@@ -291,88 +308,126 @@ export function AdminBannersPage() {
         <StateBlock title="Chưa có banner" description="Tạo banner để hiển thị trên trang chủ." />
       ) : (
         <>
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Ảnh</th>
-                <th>Tiêu đề</th>
-                <th>Thứ tự</th>
-                <th>Thời gian</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {banners.data!.items.map((banner) => (
-                <tr key={banner.id}>
-                  <td>
-                    <img className="admin-table__thumb" src={banner.imageUrl} alt={banner.imageAlt || banner.title} />
-                  </td>
-                  <td>
-                    {banner.title || '—'}
-                    {banner.linkUrl ? (
-                      <>
-                        <br />
-                        <span className="muted">{banner.linkUrl}</span>
-                      </>
-                    ) : null}
-                  </td>
-                  <td>{banner.displayOrder}</td>
-                  <td className="muted">
-                    {banner.startAt ? new Date(banner.startAt).toLocaleDateString('vi-VN') : '—'}
-                    {' → '}
-                    {banner.endAt ? new Date(banner.endAt).toLocaleDateString('vi-VN') : '—'}
-                  </td>
-                  <td>
-                    {banner.isDeleted ? (
-                      <span className="status status--cancelled">Đã xóa</span>
-                    ) : banner.isActive ? (
-                      <span className="status status--delivered">Đang hiển thị</span>
-                    ) : (
-                      <span className="status status--pending">Đang ẩn</span>
-                    )}
-                  </td>
-                  <td>
-                    <div className="admin-table__actions">
-                      {!banner.isDeleted ? (
-                        <>
-                          <button type="button" className="link-button" onClick={() => openEdit(banner)}>
-                            Sửa
-                          </button>
-                          <button
-                            type="button"
-                            className="link-button"
-                            onClick={() =>
-                              void run(() =>
-                                updateAdminBanner(banner.id, { isActive: !banner.isActive }),
-                              )
-                            }
-                          >
-                            {banner.isActive ? 'Ẩn' : 'Hiển thị'}
-                          </button>
-                          <button
-                            type="button"
-                            className="link-button link-button--danger"
-                            onClick={() => {
-                              if (!window.confirm('Xóa banner này?')) return;
-                              void run(() => deleteAdminBanner(banner.id));
-                            }}
-                          >
-                            Xóa
-                          </button>
-                        </>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Ảnh</TableHead>
+                <TableHead>Tiêu đề</TableHead>
+                <TableHead>Thứ tự</TableHead>
+                <TableHead>Thời gian</TableHead>
+                <TableHead>Trạng thái</TableHead>
+                <TableHead>Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {banners.data!.items.map((banner) => {
+                const badge = getBannerScheduleStatus(banner);
+                return (
+                  <TableRow key={banner.id}>
+                    <TableCell>
+                      <img
+                        className="h-12 w-24 rounded-[6px] border border-border object-cover"
+                        src={banner.imageUrl}
+                        alt={banner.imageAlt || banner.title}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="font-medium text-forest-deep">{banner.title || '—'}</div>
+                      {banner.linkUrl ? (
+                        <div className="text-xs text-text-muted">{banner.linkUrl}</div>
                       ) : null}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                    </TableCell>
+                    <TableCell>{banner.displayOrder}</TableCell>
+                    <TableCell className="text-xs text-text-muted whitespace-nowrap">
+                      {banner.startAt
+                        ? new Date(banner.startAt).toLocaleString('vi-VN', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })
+                        : '—'}
+                      {' → '}
+                      {banner.endAt
+                        ? new Date(banner.endAt).toLocaleString('vi-VN', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })
+                        : '—'}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={badge.variant}>{badge.label}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!banner.isDeleted ? (
+                          <>
+                            <Button size="sm" variant="ghost" onClick={() => openEdit(banner)}>
+                              Sửa
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                void run(() =>
+                                  updateAdminBanner(banner.id, { isActive: !banner.isActive }),
+                                )
+                              }
+                            >
+                              {banner.isActive ? 'Ẩn' : 'Hiển thị'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => setDeleteTarget(banner)}
+                            >
+                              Xóa
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
           {banners.data && banners.data.meta.totalPages > 1 ? (
             <Pagination meta={banners.data.meta} onPageChange={setPage} />
           ) : null}
         </>
       )}
+
+      <Dialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title="Xác nhận xóa banner"
+        description={
+          deleteTarget
+            ? `Bạn có chắc muốn xóa banner "${deleteTarget.title || 'Không tiêu đề'}"? Banner sẽ không còn hiển thị trên trang chủ.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (!deleteTarget) return;
+                const id = deleteTarget.id;
+                setDeleteTarget(null);
+                void run(() => deleteAdminBanner(id));
+              }}
+            >
+              Xóa banner
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-text-muted m-0">
+          Thao tác này sẽ đánh dấu banner là đã xóa (soft delete) và lưu vết vào nhật ký kiểm toán.
+        </p>
+      </Dialog>
     </div>
   );
 }

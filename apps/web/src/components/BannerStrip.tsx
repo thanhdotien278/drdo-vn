@@ -32,28 +32,42 @@ function BannerSlide({
 }) {
   const className = `banner-strip__slide${active ? ' banner-strip__slide--active' : ''}`;
   const hidden = active ? undefined : true;
+  const title = banner.title?.trim();
+  const subtitle = banner.subtitle?.trim();
+  const hasCaption = Boolean(title || subtitle);
   const content = (
-    <img
-      src={banner.imageUrl}
-      alt={banner.imageAlt || banner.title}
-      loading={index === 0 ? 'eager' : 'lazy'}
-      draggable={false}
-    />
+    <>
+      <img
+        src={banner.imageUrl}
+        alt={banner.imageAlt || banner.title}
+        loading={index === 0 ? 'eager' : 'lazy'}
+        draggable={false}
+      />
+      {hasCaption ? (
+        <div className="banner-strip__caption">
+          <div className="banner-strip__caption-inner">
+            {title ? <h2 className="banner-strip__title">{title}</h2> : null}
+            {subtitle ? <p className="banner-strip__subtitle">{subtitle}</p> : null}
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 
-  // Internal links use app navigation; anything else falls back to a plain anchor.
-  if (banner.linkUrl.startsWith('/')) {
+  // Internal links use app navigation; external links allow only http(s) to block javascript:/data: URIs.
+  const trimmedLink = banner.linkUrl?.trim() ?? '';
+  if (trimmedLink.startsWith('/') && !trimmedLink.startsWith('//')) {
     return (
-      <Link className={className} to={banner.linkUrl} tabIndex={active ? 0 : -1} aria-hidden={hidden}>
+      <Link className={className} to={trimmedLink} tabIndex={active ? 0 : -1} aria-hidden={hidden}>
         {content}
       </Link>
     );
   }
-  if (banner.linkUrl) {
+  if (/^https?:\/\//i.test(trimmedLink)) {
     return (
       <a
         className={className}
-        href={banner.linkUrl}
+        href={trimmedLink}
         rel="noopener noreferrer"
         tabIndex={active ? 0 : -1}
         aria-hidden={hidden}
