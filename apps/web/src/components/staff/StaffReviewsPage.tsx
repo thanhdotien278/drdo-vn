@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiRequestError } from '../../api/client';
 import type { staffReviewsApi } from '../../api/reviews';
+import { useBusyRows } from '../../hooks/useBusyRows';
 import { useAsync } from '../../hooks/useAsync';
 import type { PageMeta } from '../../types/catalog';
 import type { ReviewStatus, StaffReview } from '../../types/engagement';
@@ -44,14 +45,15 @@ const STATUS_BADGE: Record<ReviewStatus, { variant: BadgeVariant; label: string 
  */
 export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsApi }) {
   const { showToast } = useToast();
+  const rows = useBusyRows();
   const [status, setStatus] = useState<ReviewStatus | 'all'>('pending');
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<StaffReview | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<StaffReview | null>(null);
 
+  const dialogBusy = rows.busy.has(rejectTarget?.id ?? deleteTarget?.id ?? '');
   const reviews = useAsync<{ items: StaffReview[]; meta: PageMeta }>(
     () => api.fetchReviews({ status, page }),
     [status, page],
@@ -64,7 +66,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
   }, [reviews.status, reviews.data, page]);
 
   async function run(id: string, action: () => Promise<unknown>, successMessage: string) {
-    setBusyId(id);
+    if (!rows.acquire(id)) return false;
     setActionError(null);
     try {
       await action();
@@ -77,7 +79,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
       showToast(message, 'error');
       return false;
     } finally {
-      setBusyId(null);
+      rows.release(id);
     }
   }
 
@@ -164,7 +166,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
             </TableHeader>
             <TableBody>
               {reviews.data!.items.map((review) => {
-                const isBusy = busyId === review.id;
+                const isBusy = rows.busy.has(review.id);
                 const badge = STATUS_BADGE[review.status];
                 return (
                   <TableRow key={review.id}>
@@ -254,7 +256,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
       <Dialog
         open={Boolean(rejectTarget)}
         onClose={() => {
-          if (!busyId) {
+          if (!dialogBusy) {
             setRejectTarget(null);
             setRejectReason('');
           }
@@ -270,7 +272,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
             <Button
               variant="outline"
               size="sm"
-              disabled={Boolean(busyId)}
+              disabled={dialogBusy}
               onClick={() => {
                 setRejectTarget(null);
                 setRejectReason('');
@@ -281,10 +283,10 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
             <Button
               variant="danger"
               size="sm"
-              disabled={Boolean(busyId)}
+              disabled={dialogBusy}
               onClick={() => void handleConfirmReject()}
             >
-              {busyId ? 'Đang xử lý…' : 'Xác nhận từ chối'}
+              {dialogBusy ? 'Đang xử lý…' : 'Xác nhận từ chối'}
             </Button>
           </>
         }
@@ -305,7 +307,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
       <Dialog
         open={Boolean(deleteTarget)}
         onClose={() => {
-          if (!busyId) setDeleteTarget(null);
+          if (!dialogBusy) setDeleteTarget(null);
         }}
         title="Xóa đánh giá"
         description="Bạn có chắc chắn muốn xóa vĩnh viễn đánh giá này? Thao tác này sẽ được ghi vào AuditLog."
@@ -314,7 +316,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
             <Button
               variant="outline"
               size="sm"
-              disabled={Boolean(busyId)}
+              disabled={dialogBusy}
               onClick={() => setDeleteTarget(null)}
             >
               Hủy
@@ -322,10 +324,10 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
             <Button
               variant="danger"
               size="sm"
-              disabled={Boolean(busyId)}
+              disabled={dialogBusy}
               onClick={() => void handleConfirmDelete()}
             >
-              {busyId ? 'Đang xóa…' : 'Xóa vĩnh viễn'}
+              {dialogBusy ? 'Đang xóa…' : 'Xóa vĩnh viễn'}
             </Button>
           </>
         }

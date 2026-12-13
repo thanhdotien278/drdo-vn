@@ -61,13 +61,14 @@ export function AdminCustomerDetailPage() {
   const [reasonInput, setReasonInput] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
   const [statusNote, setStatusNote] = useState('');
   const [busy, setBusy] = useState(false);
 
   function openStatusDialog() {
     setStatusNote('');
-    setActionError(null);
+    setDialogError(null);
     setStatusDialogOpen(true);
   }
 
@@ -76,7 +77,7 @@ export function AdminCustomerDetailPage() {
     const customer = detail.data?.customer;
     if (!customer) return;
     const next = customer.status === 'blocked' ? 'active' : 'blocked';
-    setActionError(null);
+    setDialogError(null);
     setBusy(true);
     try {
       await setAdminCustomerStatus(customer.id, next, statusNote.trim() || undefined);
@@ -84,7 +85,7 @@ export function AdminCustomerDetailPage() {
       setStatusNote('');
       detail.reload();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
+      setDialogError(error instanceof Error ? error.message : 'Thao tác thất bại');
     } finally {
       setBusy(false);
     }
@@ -395,9 +396,9 @@ export function AdminCustomerDetailPage() {
             onChange={(event) => setStatusNote(event.target.value)}
             hint="Ghi chú sẽ được lưu vào nhật ký kiểm toán (AuditLog)."
           />
-          {actionError ? (
+          {dialogError ? (
             <p className="text-xs font-medium text-danger m-0" role="alert">
-              {actionError}
+              {dialogError}
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2.5 pt-1">

@@ -29,6 +29,7 @@ import {
   TableRow,
   useToast,
 } from '../../components/ui';
+import { usePageRecovery } from '../../hooks/usePageRecovery';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminBrand, AdminCategory, AdminProduct } from '../../types/admin';
 import type { PageMeta } from '../../types/catalog';
@@ -53,7 +54,7 @@ async function fetchAllAdminProducts(): Promise<AdminProduct[]> {
   let page = 1;
   while (page <= 20) {
     const res = await fetchAdminProducts({ page, limit: 48 });
-    items.push(...res.items);
+    items.push(...res.items.filter((item) => !item.isDeleted));
     if (!res.meta.hasNextPage) break;
     page += 1;
   }
@@ -169,11 +170,12 @@ export function AdminPromotionsPage() {
     () => fetchAdminPromotions({ status, page }),
     [status, page],
   );
+  usePageRecovery(promotions, page, setPage);
   const categories = useAsync<AdminCategory[]>(
-    async () => (await fetchAdminCategories()).data,
+    async () => (await fetchAdminCategories()).data.filter((item) => !item.isDeleted),
     [],
   );
-  const brands = useAsync<AdminBrand[]>(async () => (await fetchAdminBrands()).data, []);
+  const brands = useAsync<AdminBrand[]>(async () => (await fetchAdminBrands()).data.filter((item) => !item.isDeleted), []);
   const tiers = useAsync<MembershipTier[]>(
     async () => (await fetchAdminLoyaltyTiers()).data,
     [],

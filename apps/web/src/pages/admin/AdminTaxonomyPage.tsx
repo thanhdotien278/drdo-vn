@@ -213,7 +213,6 @@ export function AdminTaxonomyPage({ kind }: { kind: TaxonomyKind }) {
     } catch (caught) {
       const message = formatDeleteError(caught, deleteTarget, kind);
       setDeleteError(message);
-      setError(message);
     } finally {
       setDeleting(false);
     }

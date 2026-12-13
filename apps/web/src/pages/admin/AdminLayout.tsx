@@ -23,7 +23,7 @@ export function AdminLayout() {
   return (
     <div className="mx-auto flex w-full max-w-[var(--page-max-width)] flex-col gap-6 px-4 py-6 lg:flex-row lg:items-start md:px-5 lg:px-6">
       <nav
-        className="flex w-full shrink-0 flex-row gap-1.5 overflow-x-auto rounded-[14px] border border-border bg-surface p-3 lg:w-60 lg:flex-col lg:sticky lg:top-[88px]"
+        className="flex w-full shrink-0 flex-row gap-1.5 overflow-x-auto rounded-[14px] border border-border bg-surface p-3 lg:w-60 lg:flex-col lg:sticky lg:top-[88px] lg:max-h-[calc(100vh-104px)] lg:overflow-y-auto"
         aria-label="Quản trị"
       >
         <div className="hidden lg:block mb-2 pb-2 border-b border-border">

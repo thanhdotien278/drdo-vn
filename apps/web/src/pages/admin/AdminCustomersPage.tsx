@@ -17,6 +17,7 @@ import {
   TableRow,
   type BadgeVariant,
 } from '../../components/ui';
+import { usePageRecovery } from '../../hooks/usePageRecovery';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminCustomer } from '../../types/admin';
 import type { PageMeta } from '../../types/catalog';
@@ -46,7 +47,7 @@ export function AdminCustomersPage() {
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<'' | AdminCustomer['status']>('');
   const [page, setPage] = useState(1);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const [targetCustomer, setTargetCustomer] = useState<AdminCustomer | null>(null);
   const [statusNote, setStatusNote] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
@@ -55,6 +56,7 @@ export function AdminCustomersPage() {
     () => fetchAdminCustomers({ q: keyword, status, page }),
     [keyword, status, page],
   );
+  usePageRecovery(customers, page, setPage);
 
   const hasActiveFilter = Boolean(keyword || status);
 
@@ -74,14 +76,14 @@ export function AdminCustomersPage() {
   function openStatusDialog(customer: AdminCustomer) {
     setTargetCustomer(customer);
     setStatusNote('');
-    setActionError(null);
+    setDialogError(null);
   }
 
   async function handleConfirmStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!targetCustomer) return;
     const next = targetCustomer.status === 'blocked' ? 'active' : 'blocked';
-    setActionError(null);
+    setDialogError(null);
     setSavingStatus(true);
     try {
       await setAdminCustomerStatus(targetCustomer.id, next, statusNote.trim() || undefined);
@@ -89,7 +91,7 @@ export function AdminCustomersPage() {
       setStatusNote('');
       customers.reload();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
+      setDialogError(error instanceof Error ? error.message : 'Thao tác thất bại');
     } finally {
       setSavingStatus(false);
     }
@@ -151,15 +153,6 @@ export function AdminCustomersPage() {
           </div>
         </form>
       </section>
-
-      {actionError && !targetCustomer ? (
-        <div
-          className="rounded-[10px] border border-danger/30 bg-danger/10 px-4 py-3 text-sm font-medium text-danger"
-          role="alert"
-        >
-          {actionError}
-        </div>
-      ) : null}
 
       {customers.status === 'loading' ? (
         <StateBlock title="Đang tải khách hàng…" />
@@ -270,9 +263,9 @@ export function AdminCustomersPage() {
             onChange={(event) => setStatusNote(event.target.value)}
             hint="Ghi chú sẽ được lưu vào nhật ký kiểm toán (AuditLog)."
           />
-          {actionError ? (
+          {dialogError ? (
             <p className="text-xs font-medium text-danger m-0" role="alert">
-              {actionError}
+              {dialogError}
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2.5 pt-1">

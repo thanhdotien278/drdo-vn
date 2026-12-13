@@ -22,6 +22,7 @@ import {
   TableRow,
   type BadgeVariant,
 } from '../../components/ui';
+import { useBusyRows } from '../../hooks/useBusyRows';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminStaff } from '../../types/admin';
 import { formatDateTime } from '../../utils/labels';
@@ -54,6 +55,7 @@ export function AdminStaffPage() {
   const { user: me } = useAuth();
   const staff = useAsync<AdminStaff[]>(async () => (await fetchAdminStaff()).data, []);
 
+  const rows = useBusyRows();
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -93,12 +95,15 @@ export function AdminStaffPage() {
   }
 
   async function handleRoleChange(member: AdminStaff, nextRole: 'admin' | 'employee') {
+    if (!rows.acquire(member.id)) return;
     setError(null);
     try {
       await setAdminStaffRole(member.id, nextRole);
       staff.reload();
     } catch (caught) {
       setError(formatError(caught, 'Cập nhật vai trò thất bại'));
+    } finally {
+      rows.release(member.id);
     }
   }
 
@@ -252,7 +257,7 @@ export function AdminStaffPage() {
                       aria-label={`Vai trò của ${member.fullName}`}
                       value={member.roles[0]}
                       options={ROLE_OPTIONS}
-                      disabled={isSelf}
+                      disabled={isSelf || rows.busy.has(member.id)}
                       title={isSelf ? 'Không thể thay đổi vai trò của chính mình' : undefined}
                       wrapperClassName="min-w-[140px]"
                       onChange={(event) =>
@@ -272,7 +277,7 @@ export function AdminStaffPage() {
                     <Button
                       size="sm"
                       variant={member.status === 'active' ? 'danger' : 'outline'}
-                      disabled={isSelf}
+                      disabled={isSelf || rows.busy.has(member.id)}
                       title={isSelf ? 'Không thể vô hiệu hóa tài khoản đang đăng nhập' : undefined}
                       onClick={() => openStatusDialog(member)}
                     >

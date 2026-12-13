@@ -22,6 +22,8 @@ import {
   TableRow,
   buttonClasses,
 } from '../../components/ui';
+import { useBusyRows } from '../../hooks/useBusyRows';
+import { usePageRecovery } from '../../hooks/usePageRecovery';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminProduct } from '../../types/admin';
 import type { PageMeta } from '../../types/catalog';
@@ -35,18 +37,26 @@ const STATUS_OPTIONS: Array<{ value: NonNullable<AdminProductQuery['status']>; l
 ];
 
 export function AdminProductsPage() {
+  const rows = useBusyRows();
   const [q, setQ] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<NonNullable<AdminProductQuery['status']>>('all');
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<AdminProduct | null>(null);
+  const [deleteTarget, setTarget] = useState<AdminProduct | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  function setDeleteTarget(target: AdminProduct | null) {
+    setDeleteError(null);
+    setTarget(target);
+  }
 
   const products = useAsync<{ items: AdminProduct[]; meta: PageMeta }>(
     () => fetchAdminProducts({ q: keyword, status, page }),
     [keyword, status, page],
   );
+  usePageRecovery(products, page, setPage);
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,26 +64,29 @@ export function AdminProductsPage() {
     setPage(1);
   }
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(id: string, action: () => Promise<unknown>) {
+    if (!rows.acquire(id)) return;
     setActionError(null);
     try {
       await action();
       products.reload();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Thao tác thất bại');
+    } finally {
+      rows.release(id);
     }
   }
 
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
-    setActionError(null);
+    setDeleteError(null);
     try {
       await deleteAdminProduct(deleteTarget.id);
       setDeleteTarget(null);
       products.reload();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Xóa sản phẩm thất bại');
+      setDeleteError(error instanceof Error ? error.message : 'Xóa sản phẩm thất bại');
     } finally {
       setDeleting(false);
     }
@@ -199,8 +212,9 @@ export function AdminProductsPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={rows.busy.has(product.id)}
                             onClick={() =>
-                              void run(() =>
+                              void run(product.id, () =>
                                 updateAdminProduct(product.id, { isActive: !product.isActive }),
                               )
                             }
@@ -211,6 +225,7 @@ export function AdminProductsPage() {
                             variant="ghost"
                             size="sm"
                             className="text-danger hover:bg-danger/10"
+                            disabled={rows.busy.has(product.id)}
                             onClick={() => setDeleteTarget(product)}
                           >
                             Xóa
@@ -264,6 +279,7 @@ export function AdminProductsPage() {
         <p className="text-sm text-text-muted m-0">
           Sản phẩm đã xóa sẽ ẩn khỏi cửa hàng nhưng vẫn được giữ nguyên trong lịch sử đơn hàng.
         </p>
+        {deleteError ? <p role="alert" className="text-sm text-danger">{deleteError}</p> : null}
       </Dialog>
     </div>
   );

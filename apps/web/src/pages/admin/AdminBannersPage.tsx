@@ -23,6 +23,8 @@ import {
   TableRow,
   type BadgeVariant,
 } from '../../components/ui';
+import { useBusyRows } from '../../hooks/useBusyRows';
+import { usePageRecovery } from '../../hooks/usePageRecovery';
 import { useAsync } from '../../hooks/useAsync';
 import type { AdminBanner } from '../../types/engagement';
 import type { PageMeta } from '../../types/catalog';
@@ -97,11 +99,12 @@ function fromBanner(banner: AdminBanner): BannerFormState {
 
 /** Story 6.3 — admin banner management: create/edit/reorder/activate/delete with .webp upload & schedule. */
 export function AdminBannersPage() {
+  const rows = useBusyRows();
   const [status, setStatus] = useState<BannerStatusFilter>('all');
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<AdminBanner | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
+  // undefined: closed, null: creating, banner: editing.
+  const [editing, setEditing] = useState<AdminBanner | null>();
   const [form, setForm] = useState<BannerFormState>(EMPTY_FORM);
   const [image, setImage] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -111,13 +114,13 @@ export function AdminBannersPage() {
     () => fetchAdminBanners({ status, page }),
     [status, page],
   );
+  usePageRecovery(banners, page, setPage);
 
   function openCreate() {
     setActionError(null);
     setEditing(null);
     setForm(EMPTY_FORM);
     setImage(null);
-    setFormOpen(true);
   }
 
   function openEdit(banner: AdminBanner) {
@@ -125,16 +128,18 @@ export function AdminBannersPage() {
     setEditing(banner);
     setForm(fromBanner(banner));
     setImage(null);
-    setFormOpen(true);
   }
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(id: string, action: () => Promise<unknown>) {
+    if (!rows.acquire(id)) return;
     setActionError(null);
     try {
       await action();
       banners.reload();
     } catch (error) {
       setActionError(error instanceof ApiRequestError ? error.message : 'Thao tác thất bại');
+    } finally {
+      rows.release(id);
     }
   }
 
@@ -159,8 +164,7 @@ export function AdminBannersPage() {
         : Promise.reject(new ApiRequestError(400, 'Vui lòng chọn ảnh banner'));
     action
       .then(() => {
-        setFormOpen(false);
-        setEditing(null);
+        setEditing(undefined);
         banners.reload();
       })
       .catch((error: unknown) => {
@@ -198,7 +202,7 @@ export function AdminBannersPage() {
         </p>
       ) : null}
 
-      {formOpen ? (
+      {editing !== undefined ? (
         <form
           className="rounded-[14px] border border-border bg-surface p-6 shadow-xs space-y-5"
           onSubmit={handleSubmit}
@@ -244,6 +248,7 @@ export function AdminBannersPage() {
               onChange={(event) => setForm({ ...form, displayOrder: event.target.value })}
             />
             <Input
+              key={editing?.id ?? 'create'}
               id="banner-image"
               label={`Ảnh banner ${editing ? '(để trống nếu giữ ảnh cũ)' : ''}`}
               type="file"
@@ -278,15 +283,14 @@ export function AdminBannersPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Button type="submit" variant="primary" disabled={submitting}>
+            <Button type="submit" variant="primary" disabled={submitting || (!!editing && rows.busy.has(editing.id))}>
               {submitting ? 'Đang lưu…' : 'Lưu banner'}
             </Button>
             <Button
               type="button"
               variant="ghost"
               onClick={() => {
-                setFormOpen(false);
-                setEditing(null);
+                setEditing(undefined);
               }}
             >
               Hủy
@@ -366,8 +370,9 @@ export function AdminBannersPage() {
                             <Button
                               size="sm"
                               variant="outline"
+                              disabled={rows.busy.has(banner.id)}
                               onClick={() =>
-                                void run(() =>
+                                void run(banner.id, () =>
                                   updateAdminBanner(banner.id, { isActive: !banner.isActive }),
                                 )
                               }
@@ -377,6 +382,7 @@ export function AdminBannersPage() {
                             <Button
                               size="sm"
                               variant="danger"
+                              disabled={rows.busy.has(banner.id)}
                               onClick={() => setDeleteTarget(banner)}
                             >
                               Xóa
@@ -416,7 +422,10 @@ export function AdminBannersPage() {
                 if (!deleteTarget) return;
                 const id = deleteTarget.id;
                 setDeleteTarget(null);
-                void run(() => deleteAdminBanner(id));
+                void run(id, async () => {
+                  await deleteAdminBanner(id);
+                  setEditing((current) => current?.id === id ? undefined : current);
+                });
               }}
             >
               Xóa banner

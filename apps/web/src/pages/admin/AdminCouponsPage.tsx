@@ -25,6 +25,7 @@ import {
   TableRow,
   useToast,
 } from '../../components/ui';
+import { usePageRecovery } from '../../hooks/usePageRecovery';
 import { useAsync } from '../../hooks/useAsync';
 import type { PageMeta } from '../../types/catalog';
 import type { AdminCoupon, AdminPromotion, CouponRedemption } from '../../types/promotion';
@@ -99,6 +100,7 @@ export function AdminCouponsPage() {
     () => fetchAdminCoupons({ status, page }),
     [status, page],
   );
+  usePageRecovery(coupons, page, setPage);
   // Load both active and inactive non-deleted promotions so admins can stage coupons ahead of launch.
   const promotions = useAsync<AdminPromotion[]>(fetchAllAdminPromotions, []);
   const redemptions = useAsync<{ items: CouponRedemption[]; meta: PageMeta } | null>(

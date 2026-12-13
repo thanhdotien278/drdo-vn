@@ -145,19 +145,18 @@ function imageFileName(url: string): string {
   return url.split('/').pop() ?? '';
 }
 
-function ProductImages({ product, onChanged }: { product: AdminProduct; onChanged: () => void }) {
+function ProductImages({ product, onChanged }: { product: AdminProduct; onChanged: (images: AdminProduct['images']) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteImageName, setDeleteImageName] = useState<string | null>(null);
   const replaceInput = useRef<HTMLInputElement | null>(null);
   const replaceTarget = useRef<string | null>(null);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run(action: () => Promise<{ data: AdminProduct }>) {
     setError(null);
     setBusy(true);
     try {
-      await action();
-      onChanged();
+      onChanged((await action()).data.images);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Thao tác ảnh thất bại');
     } finally {
@@ -313,6 +312,11 @@ function ProductImages({ product, onChanged }: { product: AdminProduct; onChange
 
 export function AdminProductFormPage() {
   const { id } = useParams();
+  return <ProductForm key={id ?? 'new'} id={id} />;
+}
+
+function ProductForm({ id }: { id?: string }) {
+  const [uploadedImages, setUploadedImages] = useState<AdminProduct['images']>([]);
   const isEdit = Boolean(id);
   const navigate = useNavigate();
 
@@ -334,6 +338,7 @@ export function AdminProductFormPage() {
   useEffect(() => {
     if (product.data) {
       setForm(toFormState(product.data));
+      setUploadedImages(product.data.images);
     }
   }, [product.data]);
 
@@ -475,7 +480,6 @@ export function AdminProductFormPage() {
 
   const categories = refs.data?.categories ?? [];
   const brands = refs.data?.brands ?? [];
-  const uploadedImages = product.data?.images ?? [];
 
   return (
     <div className="space-y-6">
@@ -699,6 +703,11 @@ export function AdminProductFormPage() {
                         onChange={(event) => updateVariant(index, { imageUrl: event.target.value })}
                       >
                         <option value="">— Dùng ảnh chính sản phẩm —</option>
+                        {variant.imageUrl && !uploadedImages.some((img) => img.url === variant.imageUrl) ? (
+                          <option value={variant.imageUrl}>
+                            Ảnh không còn trong danh sách: {imageFileName(variant.imageUrl)}
+                          </option>
+                        ) : null}
                         {uploadedImages.map((img, imgIdx) => (
                           <option key={img.url} value={img.url}>
                             Ảnh #{imgIdx + 1}: {imageFileName(img.url)}
@@ -709,6 +718,7 @@ export function AdminProductFormPage() {
                       <Input
                         label="URL ảnh biến thể (tuỳ chọn)"
                         value={variant.imageUrl}
+                        hint={isEdit && variant.imageUrl ? 'Ảnh không còn trong danh sách sản phẩm' : undefined}
                         placeholder="/uploads/products/..."
                         onChange={(event) => updateVariant(index, { imageUrl: event.target.value })}
                       />
@@ -804,7 +814,10 @@ export function AdminProductFormPage() {
 
       {isEdit && product.data ? (
         <>
-          <ProductImages product={product.data} onChanged={product.reload} />
+          <ProductImages
+            product={{ ...product.data, images: uploadedImages }}
+            onChanged={setUploadedImages}
+          />
           <section className="rounded-[14px] border border-border bg-surface p-6">
             <h2 className="font-display text-lg font-semibold text-forest-deep m-0 mb-2">
               Thông tin thêm
