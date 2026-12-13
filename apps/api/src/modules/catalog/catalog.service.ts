@@ -1,4 +1,4 @@
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import { BrandModel } from '../../models/Brand.js';
 import { CategoryModel } from '../../models/Category.js';
 import { ProductModel, type Product } from '../../models/Product.js';
@@ -17,7 +17,7 @@ import {
 } from './catalog.dto.js';
 import type { ProductListQuery, ProductSort } from './product.query.js';
 
-export const VISIBLE: FilterQuery<Product> = {
+export const VISIBLE: QueryFilter<Product> = {
   isActive: true,
   isDeleted: false,
   variants: { $elemMatch: { isActive: true } },
@@ -68,13 +68,13 @@ async function resolveBrandIds(slugs: string[]): Promise<string[]> {
   return docs.map((doc) => String(doc._id));
 }
 
-async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<Product>> {
-  const filter: FilterQuery<Product> = { ...VISIBLE };
+async function buildProductFilter(query: ProductListQuery): Promise<QueryFilter<Product>> {
+  const filter: QueryFilter<Product> = { ...VISIBLE };
   const variant: Record<string, unknown> = { isActive: true };
 
   if (query.q) {
     const keyword = new RegExp(escapeRegex(query.q), 'i');
-    const orConditions: FilterQuery<Product>[] = [
+    const orConditions: QueryFilter<Product>[] = [
       { name: keyword },
       { shortDescription: keyword },
       { sku: keyword },

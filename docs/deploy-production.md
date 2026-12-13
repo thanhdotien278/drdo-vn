@@ -129,10 +129,11 @@ Lưu credentials vào file env riêng với quyền `chmod 600 /etc/drdovn-backu
 
 ## 6. Checklist Go-Live
 
+- [ ] Trước khi khởi động bản mới trên DB đã có dữ liệu, chạy `MONGODB_URI="<atlas_uri>" npm run check:indexes` (chỉ đọc, `autoIndex: false`) và đảm bảo trả `PASS (0 conflicts)` cho 5 unique index mới (`Address.one_default_per_user`, `LoyaltyLedgerEntry.redemption_per_order`, `MembershipTier.minLifetimePoints`, `Order.idempotencyKey`, `CouponCustomerUsage.coupon_user`).
 - [ ] `NODE_ENV=production`, `JWT_SECRET` mạnh (`>= 32` ký tự), `COOKIE_SECURE=true`.
-- [ ] `CORS_ORIGIN` và `APP_URL` trỏ đúng `https://drdo.vn`.
-- [ ] `MONGODB_URI` trỏ MongoDB Atlas production + IP Droplet đã whitelist trên Atlas Network Access.
+- [ ] `CORS_ORIGIN` và `APP_URL` trỏ đúng `https://drdo.vn` (`APP_URL` quyết định origin của `/robots.txt`, `/sitemap.xml` và thẻ canonical/OG).
+- [ ] `MONGODB_URI` trỏ MongoDB Atlas production (Replica Set) + IP Droplet đã whitelist trên Atlas Network Access.
 - [ ] `RESEND_API_KEY` & `MAIL_FROM` đã xác minh DNS (SPF/DKIM).
-- [ ] Nginx cấu hình HTTPS Certbot hợp lệ, `nginx -t` PASS.
+- [ ] Nginx cấu hình HTTPS Certbot hợp lệ, `sudo nginx -t && sudo systemctl reload nginx` PASS; xác minh `GET https://drdo.vn/health`, `/robots.txt`, `/sitemap.xml` trả đúng domain `https://drdo.vn` và thử tải lên lô 3 ảnh sản phẩm (`> 10 MiB` tổng dung lượng) tại `/admin/products` để kiểm chứng mức `client_max_body_size 32m`.
 - [ ] `pm2 start ecosystem.config.cjs --env production` online, `pm2 reload` hoạt động không lỗi.
 - [ ] Cron `scripts/backup.sh` đã cài đặt và đã diễn tập `scripts/restore.sh` thành công.

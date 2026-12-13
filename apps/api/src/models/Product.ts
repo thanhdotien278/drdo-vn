@@ -66,7 +66,7 @@ function computeEffectivePrice(price: number, salePrice: number | null | undefin
     : price;
 }
 
-productSchema.pre('validate', function syncDerivedFields(next) {
+productSchema.pre('validate', function syncDerivedFields() {
   // Backward compatibility: callers that predate variants[] only pass
   // top-level sku/price/stockOnHand. Synthesize 1 default variant so all
   // products consistently carry at least 1 variant.
@@ -148,8 +148,6 @@ productSchema.pre('validate', function syncDerivedFields(next) {
     (sum, variant) => sum + (variant.availableStock ?? 0),
     0,
   );
-
-  next();
 });
 
 productSchema.index({ createdAt: -1 });

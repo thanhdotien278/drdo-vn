@@ -79,7 +79,7 @@ const orderItemInputSchema = z.object({
 
 const checkoutSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS, {
-    errorMap: () => ({ message: 'Phương thức thanh toán không hợp lệ' }),
+    error: 'Phương thức thanh toán không hợp lệ',
   }),
   addressId: z.string().trim().min(1).optional(),
   shipping: shippingFieldsSchema.optional(),

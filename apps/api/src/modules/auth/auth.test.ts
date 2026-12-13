@@ -20,8 +20,8 @@ const PASSWORD = 'Password123!';
 
 interface SeedUser {
   email: string;
-  roles: string[];
-  status: string;
+  roles: Array<'customer' | 'employee' | 'admin'>;
+  status: 'active' | 'blocked' | 'inactive';
 }
 
 const USERS: SeedUser[] = [

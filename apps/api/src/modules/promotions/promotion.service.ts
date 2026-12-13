@@ -816,7 +816,7 @@ async function changeUsage(
   if (delta > 0 && (!coupon.isActive || coupon.isDeleted)) {
     throw new ApiError(400, 'COUPON_INACTIVE', 'Mã giảm giá không còn hiệu lực');
   }
-  const applied = { couponId, status: 'applied' };
+  const applied = { couponId, status: 'applied' as const };
   const total = coupon.appliedCount ?? await CouponRedemptionModel.countDocuments(applied).session(session);
   if (delta > 0 && coupon.usageLimitTotal != null && total >= coupon.usageLimitTotal) {
     throw new ApiError(400, 'COUPON_USAGE_LIMIT_REACHED', 'Mã giảm giá đã hết lượt sử dụng');

@@ -27,7 +27,7 @@ before(async () => {
     dbName: 'drdo_test_security_' + new Types.ObjectId(),
   });
   await Promise.all(Object.values(mongoose.models).map(model => model.init()));
-  await UserModel.create(['customer', 'customer', 'employee', 'admin'].map((role, i) => ({
+  await UserModel.create((['customer', 'customer', 'employee', 'admin'] as const).map((role, i) => ({
     _id: ids[i], roles: [role], fullName: role, email: i + '@test.dev', passwordHash: 'test',
   })));
   const product = await ProductModel.create({

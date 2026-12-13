@@ -52,7 +52,7 @@ function oneConflict(results: PromiseSettledResult<unknown>[], statuses = [409])
 
 test('BE-15 concurrent cross-deactivation and demotion preserve one active admin', async () => {
   const [a, b] = await UserModel.create(['a', 'b'].map((email) => ({
-    email, fullName: email, roles: ['admin'], passwordHash: 'test',
+    email, fullName: email, roles: ['admin' as const], passwordHash: 'test',
   })));
   for (const change of [
     (id: string, userId: string) => setAdminStaffStatus(id, { status: 'inactive' }, { userId }),

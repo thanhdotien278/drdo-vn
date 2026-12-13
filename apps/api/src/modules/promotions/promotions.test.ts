@@ -174,7 +174,7 @@ before(async () => {
   const brandY = await BrandModel.create({ name: 'Promo Brand Y', slug: 'promo-brand-y' });
   const category = await CategoryModel.create({ name: 'Promo Cat', slug: 'promo-cat' });
 
-  const productSeeds: Array<[string, number, unknown]> = [
+  const productSeeds: Array<[string, number, typeof brandX._id]> = [
     // key, price, brand
     ['x300', 300_000, brandX._id],
     ['y2000', 2_000_000, brandY._id],

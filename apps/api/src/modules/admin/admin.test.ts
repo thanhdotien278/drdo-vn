@@ -105,8 +105,8 @@ async function createOrderViaApi(qty = 2): Promise<{ id: string; orderNo: string
 /** Direct order fixture for dashboard math — bypasses the API clock. */
 async function insertOrder(options: {
   orderNo: string;
-  orderStatus: string;
-  paymentStatus: string;
+  orderStatus: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
+  paymentStatus: 'unpaid' | 'paid';
   paidAt: Date | null;
   createdAt?: Date;
   grandTotal: number;

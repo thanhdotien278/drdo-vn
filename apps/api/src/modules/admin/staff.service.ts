@@ -50,7 +50,7 @@ async function changeStaff(
 ) {
   return withMongoTransaction(async (session) => {
     // Both requests lock the same first active admin, even for distinct targets.
-    const active = { roles: 'admin', status: 'active' };
+    const active = { roles: 'admin' as const, status: 'active' as const };
     await UserModel.findOneAndUpdate(active, { $inc: { __v: 1 } }, {
       sort: { _id: 1 }, session, timestamps: false,
     });

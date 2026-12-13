@@ -142,11 +142,12 @@ export async function addCartItem(userId: string, input: unknown, session: Clien
     if (qty > MAX_QTY_PER_ITEM) throw ApiError.badRequest('Số lượng tối đa là 999');
     if (!clamp) assertWithinStock(product, variant, qty);
   }
+  const updateOptions = clamp ? { updatePipeline: true } : {};
   try {
-    await CartItemModel.updateOne(filter, update, { upsert: true, session: session ?? undefined });
+    await CartItemModel.updateOne(filter, update, { ...updateOptions, upsert: true, session: session ?? undefined });
   } catch (error) {
     if (session || (error as { code?: number }).code !== 11000) throw error;
-    const retry = await CartItemModel.updateOne(filter, update);
+    const retry = await CartItemModel.updateOne(filter, update, updateOptions);
     if (!retry.matchedCount) {
       const item = await CartItemModel.findOne(key);
       if ((item?.qty ?? 0) + data.qty > MAX_QTY_PER_ITEM) {

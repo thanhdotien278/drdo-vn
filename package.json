@@ -15,6 +15,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "seed": "npm run seed -w @drdo/api",
     "smoke": "npm run smoke -w @drdo/api",
+    "check:indexes": "npm run check:indexes -w @drdo/api",
     "test:e2e": "playwright test"
   },
   "engines": {
