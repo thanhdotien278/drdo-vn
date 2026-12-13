@@ -396,3 +396,12 @@ test('PATCH /auth/password rejects anonymous requests', async () => {
   });
   assert.equal(res.status, 401);
 });
+
+test('registration rejects malformed phones under the same rules as profile updates', async () => {
+  for (const phone of ['12345', '0000000000', '(+84) 985 - 835 - 566']) {
+    const result = await api('POST', '/api/auth/register', {
+      body: { email: 'phone@test.dev', password: PASSWORD, fullName: 'Phone Test', phone },
+    });
+    assert.equal(result.status, 400);
+  }
+});

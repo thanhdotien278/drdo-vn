@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -12,12 +13,17 @@ import type { AuthUser } from '../types/auth';
 import { ACCOUNT_NAV_ITEMS, type AccountNavIcon } from './accountNav';
 import { BrandLogo } from './BrandLogo';
 import { CartDrawer } from './CartDrawer';
-import { Button, Drawer, buttonClasses } from './ui';
+import { Drawer, buttonClasses } from './ui';
 
 function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const searchId = useId();
   const [keyword, setKeyword] = useState(searchParams.get('q') ?? '');
+
+  useEffect(() => {
+    setKeyword(searchParams.get('q') ?? '');
+  }, [searchParams]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +37,7 @@ function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
 
   return (
     <form className="relative flex items-center" role="search" onSubmit={handleSubmit}>
-      <label className="visually-hidden" htmlFor="site-search">
+      <label className="visually-hidden" htmlFor={searchId}>
         Tìm kiếm sản phẩm
       </label>
       <svg
@@ -44,7 +50,7 @@ function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
         <path d="m20 20-3.2-3.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
       <input
-        id="site-search"
+        id={searchId}
         type="search"
         placeholder="Tìm toner, serum, kem dưỡng…"
         value={keyword}
@@ -392,7 +398,7 @@ export function Layout() {
       </main>
 
       <footer className="border-t border-border bg-cream pt-14 pb-8 text-sm text-forest-deep">
-        <div className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-4 sm:grid-cols-2 lg:grid-cols-5 md:px-5 lg:px-6">
+        <div className="mx-auto grid w-full max-w-[var(--page-max-width)] grid-cols-1 gap-8 px-4 sm:grid-cols-2 lg:grid-cols-4 md:px-5 lg:px-6">
           <div className="flex flex-col gap-3">
             <BrandLogo surface="light" size="footer" />
             <p className="text-sm text-text-muted m-0">
@@ -456,30 +462,6 @@ export function Layout() {
                 </svg>
               </span>
             </div>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-text-muted m-0 mb-1">
-              Đăng ký nhận tin
-            </p>
-            <p className="text-text-muted m-0">Nhận thông tin ưu đãi và bí quyết chăm sóc da từ DRDO.</p>
-            <form
-              className="mt-1 flex flex-col gap-2 sm:flex-row"
-              onSubmit={(event) => event.preventDefault()}
-            >
-              <label className="visually-hidden" htmlFor="newsletter-email">
-                Địa chỉ email
-              </label>
-              <input
-                id="newsletter-email"
-                type="email"
-                placeholder="Nhập email của bạn"
-                className="h-10 min-w-0 flex-1 rounded-[999px] border border-border-strong bg-surface px-3.5 text-sm text-forest-deep placeholder:text-text-muted/80 focus:border-forest"
-              />
-              <Button type="submit" size="sm" className="shrink-0">
-                Đăng ký
-              </Button>
-            </form>
           </div>
         </div>
 

@@ -71,3 +71,9 @@ test('buildVietQrUrl omits amount when <= 0', () => {
   assert.equal(parsed.searchParams.has('amount'), false);
   assert.equal(parsed.searchParams.get('addInfo'), 'DRD-20261212-0003');
 });
+
+test('VietQR removes separators and omits non-finite amounts', () => {
+  const params = { bankCode: 'V-C B', accountNumber: '01-23 45', amount: Infinity, orderNo: '' };
+  assert.equal(buildVietQrUrl(params), 'https://img.vietqr.io/image/VCB-012345-compact2.png');
+  assert.equal(buildVietQrUrl({ ...params, accountNumber: '- -' }), null);
+});

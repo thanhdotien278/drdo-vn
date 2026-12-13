@@ -12,5 +12,5 @@ export function isValidVnPhone(value: string): boolean {
   if (trimmed === '') {
     return true;
   }
-  return VN_PHONE_PATTERN.test(trimmed.replace(/[\s.\-()]/g, ''));
+  return trimmed.length <= 20 && VN_PHONE_PATTERN.test(trimmed.replace(/[\s.\-()]/g, ''));
 }

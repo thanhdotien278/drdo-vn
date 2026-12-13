@@ -21,7 +21,7 @@ export function LoginPage() {
       const loggedIn = await login({ email: email.trim(), password });
       const from = searchParams.get('from');
       const home = loggedIn.roles.includes('employee') ? '/employee/orders' : '/';
-      navigate(from && from.startsWith('/') ? from : home, { replace: true });
+      navigate(from && /^\/(?![\t\r\n]*[\\/])/.test(from) ? from : home, { replace: true });
     } catch (err) {
       setError(
         err instanceof ApiRequestError

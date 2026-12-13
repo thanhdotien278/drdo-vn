@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { isValidVnPhone } from '../utils/validation';
 import type { Address } from '../types/commerce';
 import { Button } from './ui';
 
@@ -65,8 +66,14 @@ export function AddressForm({
       : EMPTY_FORM,
   );
 
+  const [phoneError, setPhoneError] = useState(false);
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!values.phone.trim() || !isValidVnPhone(values.phone)) {
+      setPhoneError(true);
+      return;
+    }
     onSubmit(values);
   }
 
@@ -80,11 +87,18 @@ export function AddressForm({
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
+        maxLength={key === 'phone' ? 20 : undefined}
         required={options.required !== false}
         autoComplete={FIELD_AUTOCOMPLETE[key]}
         value={values[key]}
-        onChange={(event) => setValues({ ...values, [key]: event.target.value })}
+        onChange={(event) => {
+          if (key === 'phone') setPhoneError(false);
+          setValues({ ...values, [key]: event.target.value });
+        }}
       />
+      {key === 'phone' && phoneError ? (
+        <p className="error-text" role="alert">Số điện thoại không hợp lệ</p>
+      ) : null}
     </div>
   );
 

@@ -195,16 +195,15 @@ export function CartPage() {
           {hasUnavailable ? (
             <p className="error-text">Vui lòng cập nhật các sản phẩm không khả dụng trước khi đặt hàng.</p>
           ) : null}
-          <Link
-            className="button button--primary button--lg button--full"
-            to="/checkout"
-            aria-disabled={hasUnavailable}
-            onClick={(e) => {
-              if (hasUnavailable) e.preventDefault();
-            }}
-          >
-            Tiến hành thanh toán
-          </Link>
+          {hasUnavailable ? (
+            <button type="button" className="button button--primary button--lg button--full" disabled>
+              Tiến hành thanh toán
+            </button>
+          ) : (
+            <Link className="button button--primary button--lg button--full" to="/checkout">
+              Tiến hành thanh toán
+            </Link>
+          )}
           <Link className="cart-summary__continue" to="/products">
             Tiếp tục mua sắm
           </Link>

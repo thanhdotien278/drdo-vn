@@ -28,7 +28,9 @@ export const LOYALTY_KIND_LABELS: Record<LoyaltyEntryKind, string> = {
 };
 
 export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString('vi-VN', {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

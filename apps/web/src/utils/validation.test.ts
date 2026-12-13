@@ -24,3 +24,8 @@ test('isValidVnPhone rejects clearly invalid values', () => {
   assert.equal(isValidVnPhone('+84000000000'), false);
   assert.equal(isValidVnPhone('99999999999999999999'), false);
 });
+
+test('phone length matches the trimmed profile and registration limit', () => {
+  assert.equal(isValidVnPhone('(+84) 985 - 835 - 566'), false);
+  assert.equal(isValidVnPhone('  (+84) 985 -835 - 566  '), true);
+});

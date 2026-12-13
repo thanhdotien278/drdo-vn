@@ -8,7 +8,6 @@ import type {
   AdminProduct,
   AdminStaff,
 } from '../types/admin';
-import type { UserRole } from '../types/auth';
 import type { PageMeta } from '../types/catalog';
 import type { AdminCustomerLoyalty, LoyaltyEntry, MembershipTier } from '../types/loyalty';
 import { apiGet, apiRequest, apiUpload } from './client';
@@ -271,7 +270,7 @@ export function createAdminStaff(input: {
 
 export function setAdminStaffRole(
   id: string,
-  role: UserRole,
+  role: 'admin' | 'employee',
   note?: string,
 ): Promise<{ data: AdminStaff }> {
   return apiRequest<AdminStaff>('PATCH', `/admin/staff/${encodeURIComponent(id)}/role`, {

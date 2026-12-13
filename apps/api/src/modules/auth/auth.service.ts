@@ -12,13 +12,6 @@ import { toUserDto, type UserDto } from './auth.dto.js';
 import { signAccessToken } from './jwt.js';
 import { hashPassword, verifyPassword } from './password.js';
 
-const registerSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Email không hợp lệ').max(254),
-  password: z.string().min(8, 'Mật khẩu phải có ít nhất 8 ký tự').max(128),
-  fullName: z.string().trim().min(2, 'Vui lòng nhập họ tên').max(120),
-  phone: z.string().trim().max(20).optional(),
-});
-
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
   password: z.string().min(1, 'Vui lòng nhập mật khẩu').max(128),
@@ -37,6 +30,13 @@ const vnPhone = z
   .refine((value) => value === '' || VN_PHONE_PATTERN.test(value.replace(/[\s.\-()]/g, '')), {
     message: 'Số điện thoại không hợp lệ',
   });
+
+const registerSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ').max(254),
+  password: z.string().min(8, 'Mật khẩu phải có ít nhất 8 ký tự').max(128),
+  fullName: z.string().trim().min(2, 'Vui lòng nhập họ tên').max(120),
+  phone: vnPhone.optional(),
+});
 
 /**
  * Self-service profile update (PATCH /auth/me). Strictly allow-listed:

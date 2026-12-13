@@ -10,6 +10,7 @@ import { clearGuestCart } from '../cart/guestCart';
 import { useAsync } from '../hooks/useAsync';
 import type { Address, OrderPreview, PaymentMethod } from '../types/commerce';
 import { formatVnd } from '../utils/format';
+import { isValidVnPhone } from '../utils/validation';
 import { PAYMENT_METHOD_LABELS } from '../utils/labels';
 
 const PAYMENT_METHODS: PaymentMethod[] = ['cod', 'bank_transfer'];
@@ -137,7 +138,8 @@ export function CheckoutPage() {
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [shipping, setShipping] = useState(EMPTY_SHIPPING);
   const [saveAddress, setSaveAddress] = useState(false);
-  const [contactEmail, setContactEmail] = useState(user?.email ?? '');
+  const [emailDraft, setEmailDraft] = useState<string | null>(null);
+  const contactEmail = emailDraft ?? user?.email ?? '';
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [notes, setNotes] = useState('');
   const attempt = useRef<{ signature: string; key: string } | null>(null);
@@ -181,6 +183,7 @@ export function CheckoutPage() {
       if (revision !== previewRevision.current) return;
       setPreviewOverride(data);
       setAppliedPoints(data.loyalty?.pointsToRedeem ?? 0);
+      if (points === 0) setPointsInput('');
     } catch (err) {
       if (revision !== previewRevision.current) return;
       setPointsError(
@@ -249,6 +252,10 @@ export function CheckoutPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submittingRef.current || applyingCoupon || applyingPoints) return;
+    if (effectiveMode === 'new' && (!shipping.phone.trim() || !isValidVnPhone(shipping.phone))) {
+      setError('Số điện thoại không hợp lệ');
+      return;
+    }
     submittingRef.current = true;
     const revision = previewRevision.current;
     setError(null);
@@ -464,6 +471,7 @@ export function CheckoutPage() {
                   <label htmlFor="ship-phone">Số điện thoại</label>
                   <input
                     id="ship-phone"
+                    maxLength={20}
                     required
                     value={shipping.phone}
                     onChange={(event) => setShipping({ ...shipping, phone: event.target.value })}
@@ -534,7 +542,7 @@ export function CheckoutPage() {
                 id="contact-email"
                 type="email"
                 value={contactEmail}
-                onChange={(event) => setContactEmail(event.target.value)}
+                onChange={(event) => setEmailDraft(event.target.value)}
               />
             </div>
 
@@ -657,10 +665,7 @@ export function CheckoutPage() {
                       type="button"
                       className="link-button"
                       disabled={applyingPoints || applyingCoupon}
-                      onClick={() => {
-                        setPointsInput('');
-                        void applyPoints(0);
-                      }}
+                      onClick={() => void applyPoints(0)}
                     >
                       Bỏ dùng điểm
                     </button>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { addWishlistItem, removeWishlistItem } from '../api/wishlist';
 import { useAuth } from '../auth/AuthContext';
+import { useToast } from './ui';
 import { useWishlist } from '../wishlist/WishlistContext';
 
 /**
@@ -14,6 +15,7 @@ export function WishlistButton({ productId }: { productId: string }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const { showToast } = useToast();
 
   if (user && !user.roles.includes('customer')) {
     return null;
@@ -23,14 +25,14 @@ export function WishlistButton({ productId }: { productId: string }) {
 
   function handleClick() {
     if (!user) {
-      navigate(`/login?from=${encodeURIComponent(location.pathname)}`);
+      navigate(`/login?from=${encodeURIComponent(location.pathname + location.search)}`);
       return;
     }
     setBusy(true);
     const action = saved ? removeWishlistItem : addWishlistItem;
     action(productId)
       .then(({ data }) => setItems(data))
-      .catch(() => {})
+      .catch(() => showToast('Không thể cập nhật danh sách yêu thích. Vui lòng thử lại.', 'error'))
       .finally(() => setBusy(false));
   }
 

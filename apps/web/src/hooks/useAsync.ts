@@ -32,6 +32,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: readonly unknown[]):
     const isSilent = silentRef.current;
     silentRef.current = false;
     if (!isSilent) {
+      setData(null);
       setStatus('loading');
     }
     setError(null);

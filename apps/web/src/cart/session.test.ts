@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { createElement as h, type ReactElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MemoryRouter } from 'react-router-dom';
+import { ToastProvider } from '../components/ui';
+import { WishlistButton } from '../components/WishlistButton';
+import { Layout } from '../components/Layout';
+import { AddressForm } from '../components/AddressForm';
+import { ProductDetailPage } from '../pages/ProductDetailPage';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { clearAuthToken, getAuthToken } from '../api/client';
 import { AuthProvider, useAuth } from '../auth/AuthContext';
 import { ProductReviews } from '../components/ProductReviews';
@@ -25,14 +30,23 @@ const serverCart = (qty: number) => ({ itemCount: qty, items: [{ id: 'p', qty, l
 const credentials = { email: 'a@example.com', password: 'password' };
 const event = { preventDefault() {} };
 
+let location: ReturnType<typeof useLocation>;
+let navigate: ReturnType<typeof useNavigate>;
+
 function Probe() {
+  location = useLocation();
+  navigate = useNavigate();
   auth = useAuth();
   cart = useCart();
   wishlist = useWishlist();
   return null;
 }
 
-async function mount(page: ReactElement | null, respond: (path: string, body: string) => Response | Promise<Response>) {
+async function mount(
+  page: ReactElement | null,
+  respond: (path: string, body: string) => Response | Promise<Response>,
+  entry = '/',
+) {
   let guest = JSON.stringify([{ product: { id: 'p', variantId: 'p', effectivePrice: 1000 }, qty: 1 }]);
   const localStorage = {
     getItem: () => guest,
@@ -43,7 +57,7 @@ async function mount(page: ReactElement | null, respond: (path: string, body: st
   globalThis.fetch = async (url, init) => respond(String(url).split('/api')[1], String(init?.body));
   await act(async () => {
     const content = h(WishlistProvider, null, h(Probe), page);
-    const tree = h(MemoryRouter, null, h(AuthProvider, null, h(CartProvider, null, content)));
+    const tree = h(MemoryRouter, { initialEntries: [entry] }, h(AuthProvider, null, h(CartProvider, null, content)));
     // Match createRoot batching so login can finish before the provider effect runs.
     const options = { unstable_isConcurrent: true, createNodeMock: () => null };
     root = create(tree, options);
@@ -145,7 +159,7 @@ async function checkout() {
   const orders: string[] = [];
   const previews: string[] = [];
   await mount(h(CheckoutPage), (path, body) => {
-    if (path === '/auth/refresh') return session('a');
+    if (path === '/auth/refresh') return ok({ token: 'a', user: { id: 'a', roles: ['customer'], email: credentials.email } });
     if (path === '/cart') return ok(serverCart(1));
     if (path === '/orders') {
       orders.push(body);
@@ -161,6 +175,7 @@ async function checkout() {
     }
     return ok([]);
   });
+  act(() => root.root.findByProps({ id: 'ship-phone' }).props.onChange({ target: { value: '0912345678' } }));
   return { orders, previews };
 }
 
@@ -211,4 +226,137 @@ test('BE-09 checkout retries reuse the request key until the cart changes', asyn
   await submit();
   assert.ok(keys[2]);
   assert.notEqual(keys[2], keys[0]);
+});
+
+const guest = () => new Response(null, { status: 401 });
+
+test('login ignores protocol-relative returns but keeps internal filters', async () => {
+  await mount(h(LoginPage), (path) => path === '/auth/refresh' ? guest() :
+    path === '/auth/login' ? session('a') : path === '/cart' ? ok(serverCart(1)) : ok([]));
+  for (const from of ['//example.com', '/\\example.com', '/products?q=lime&page=2']) {
+    act(() => navigate('/login?from=' + encodeURIComponent(from)));
+    await act(async () => root.root.findByType('form').props.onSubmit(event));
+    assert.equal(location.pathname + location.search, from.startsWith('/products') ? from : '/');
+  }
+});
+
+test('cart blocks checkout for unavailable products', async () => {
+  await mount(h(CartPage), (path) => path === '/auth/refresh' ? session('a') :
+    path === '/cart' ? ok(serverCart(1)) : ok([]));
+  const button = root.root.findAllByType('button').find((b) => b.children.includes('Tiến hành thanh toán'));
+  assert.equal(button?.props.disabled, true);
+  assert.equal(root.root.findAllByProps({ to: '/checkout' }).length, 0);
+});
+
+test('checkout prefills restored email, respects edits and clears points only after success', async (t) => {
+  await checkout();
+  const email = root.root.findByProps({ id: 'contact-email' });
+  assert.equal(email.props.value, credentials.email);
+  act(() => email.props.onChange({ target: { value: '' } }));
+  const points = root.root.findByProps({ id: 'points-to-redeem' });
+  act(() => points.props.onChange({ target: { value: '100' } }));
+  await act(async () => points.props.onKeyDown({ ...event, key: 'Enter' }));
+  const remove = () => root.root.findAllByType('button').find((b) => b.children.includes('Bỏ dùng điểm'))!;
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  await act(async () => remove().props.onClick());
+  assert.equal(points.props.value, '100');
+  globalThis.fetch = original;
+  await act(async () => remove().props.onClick());
+  assert.equal(points.props.value, '');
+  assert.equal(email.props.value, '');
+});
+
+test('checkout rejects a malformed shipping phone before creating an order', async () => {
+  const { orders } = await checkout();
+  act(() => root.root.findByProps({ id: 'ship-phone' }).props.onChange({ target: { value: '12345678' } }));
+  await act(async () => root.root.findByType('form').props.onSubmit(event));
+  assert.equal(orders.length, 0);
+  assert.match(JSON.stringify(root.toJSON()), /Số điện thoại không hợp lệ/);
+});
+
+test('wishlist login preserves the search query', async () => {
+  await mount(h(ToastProvider, null, h(WishlistButton, { productId: 'p' })), guest, '/products?q=tea&brand=a');
+  act(() => root.root.findByType('button').props.onClick());
+  assert.equal(location.pathname, '/login');
+  assert.equal(new URLSearchParams(location.search).get('from'), '/products?q=tea&brand=a');
+});
+
+test('header follows query changes and has distinct mobile and desktop labels', async () => {
+  Object.assign(globalThis, { document: new EventTarget() });
+  await mount(h(Layout), guest, '/products?q=tea');
+  const searches = () => root.root.findAllByProps({ type: 'search' });
+  assert.equal(searches()[0].props.value, 'tea');
+  act(() => navigate('/products?q=rose'));
+  act(() => root.root.findByProps({ 'aria-label': 'Mở menu điều hướng' }).props.onClick());
+  assert.equal(new Set(searches().map((input) => input.props.id)).size, 2);
+  for (const input of searches()) {
+    assert.equal(input.props.value, 'rose');
+    assert.ok(root.root.findByProps({ htmlFor: input.props.id }));
+  }
+  assert.equal(root.root.findAllByProps({ id: 'newsletter-email' }).length, 0);
+});
+
+test('gallery prioritizes variant and primary images, falls back on failure and clears stale metadata', async () => {
+  const document = { title: '', head: { querySelector: () => ({ setAttribute() {} }) } };
+  Object.assign(globalThis, { document });
+  const page = h(Routes, null, h(Route, { path: '/products/:slug', element: h(ProductDetailPage) }));
+  await mount(h(ToastProvider, null, page), (path) => {
+    if (path === '/auth/refresh') return guest();
+    if (path === '/products/missing') return new Response(null, { status: 404 });
+    if (path === '/products/a' || path === '/products/b') return ok({
+      name: 'Serum', id: path, slug: path.slice(-1), skinTypes: [], benefits: [],
+      images: [{ url: 'first' }, { url: 'primary', isPrimary: true }],
+      variants: path.endsWith('a') ? [{ id: '1', inStock: true, imageUrl: 'variant' }] : [],
+    });
+    return ok([]);
+  }, '/products/a');
+  const gallery = () => root.root.findByProps({ className: 'gallery__main' });
+  assert.equal(gallery().findByType('img').props.src, 'variant');
+  act(() => gallery().findByType('img').props.onError());
+  assert.ok(gallery().findByProps({ className: 'product-card__media-placeholder' }));
+  await act(async () => navigate('/products/b'));
+  assert.equal(gallery().findByType('img').props.src, 'primary');
+  await act(async () => navigate('/products/missing'));
+  assert.equal(document.title, 'Không tìm thấy sản phẩm — DRDO');
+});
+
+test('wishlist update failure shows feedback and releases the button', async () => {
+  await mount(h(ToastProvider, null, h(WishlistButton, { productId: 'p' })), (path) => {
+    if (path === '/auth/refresh') return session('a');
+    if (path === '/cart') return ok(serverCart(1));
+    if (path === '/wishlist/items') return new Response(null, { status: 503 });
+    return ok([]);
+  });
+  const toggle = root.root.findByProps({ 'aria-label': 'Thêm vào yêu thích' });
+  await act(async () => toggle.props.onClick());
+  assert.equal(toggle.props.disabled, false);
+  assert.equal(toggle.props['aria-pressed'], false);
+  assert.match(JSON.stringify(root.root.findByProps({ role: 'status' }).findByType('span').children), /Không thể cập nhật/);
+});
+
+test('registration blocks invalid phone numbers locally', async () => {
+  const requests: string[] = [];
+  await mount(h(RegisterPage), (path) => { requests.push(path); return guest(); });
+  const input = root.root.findByProps({ id: 'register-phone' });
+  assert.equal(input.props.maxLength, 20);
+  act(() => input.props.onChange({ target: { value: '123' } }));
+  await act(async () => root.root.findByType('form').props.onSubmit(event));
+  assert.match(JSON.stringify(root.toJSON()), /Số điện thoại không hợp lệ/);
+  assert.ok(!requests.includes('/auth/register'));
+});
+
+test('saved address requires a valid phone and accepts corrected input', async () => {
+  const phones: string[] = [];
+  await mount(h(AddressForm, {
+    submitting: false, onSubmit: ({ phone }) => phones.push(phone), onCancel() {},
+  }), guest);
+  const input = root.root.findByProps({ id: 'addr-phone' });
+  assert.equal(input.props.maxLength, 20);
+  for (const value of ['   ', '12345678', '0912 345 678']) {
+    act(() => input.props.onChange({ target: { value } }));
+    act(() => root.root.findByType('form').props.onSubmit(event));
+  }
+  assert.deepEqual(phones, ['0912 345 678']);
 });

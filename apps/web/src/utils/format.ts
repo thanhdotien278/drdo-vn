@@ -5,9 +5,9 @@ const vndFormatter = new Intl.NumberFormat('vi-VN', {
 });
 
 export function formatVnd(amount: number): string {
-  return vndFormatter.format(amount);
+  return vndFormatter.format(Number.isFinite(amount) ? amount : 0);
 }
 
 export function formatRating(rating: number): string {
-  return rating.toFixed(1).replace('.', ',');
+  return (Number.isFinite(rating) ? rating : 0).toFixed(1).replace('.', ',');
 }

@@ -27,7 +27,7 @@ function DetailBlock({ title, children }: { title: string; children: React.React
 export function ProductDetailPage() {
   const { slug = '' } = useParams();
   const { setCart, openDrawer } = useCart();
-  const [activeImage, setActiveImage] = useState(0);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
   const [overrideImageUrl, setOverrideImageUrl] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
@@ -37,7 +37,7 @@ export function ProductDetailPage() {
   const buyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setActiveImage(0);
+    setFailedImageUrl(null);
     setOverrideImageUrl(null);
     setSelectedVariantId(null);
     setQty(1);
@@ -135,25 +135,14 @@ export function ProductDetailPage() {
   const displayStock = selectedVariant ? selectedVariant.availableStock : data.availableStock;
   const displayInStock = selectedVariant ? selectedVariant.inStock : data.inStock;
 
-  const galleryImage = data.images[activeImage] ?? data.images[0];
-  const mainImageSrc = overrideImageUrl || galleryImage?.url || '';
-  const mainImageAlt = galleryImage?.alt || data.name;
+  const mainImageSrc = overrideImageUrl || selectedVariant?.imageUrl || primaryImage;
+  const mainImageAlt = data.images.find((image) => image.url === mainImageSrc)?.alt || data.name;
 
   const handleSelectVariant = (variant: ProductVariant) => {
     setSelectedVariantId(variant.id);
     setCartMessage(null);
     setQty((prev) => Math.max(1, Math.min(prev, Math.max(1, variant.availableStock))));
-    if (variant.imageUrl) {
-      const matchIndex = data.images.findIndex((item) => item.url === variant.imageUrl);
-      if (matchIndex >= 0) {
-        setActiveImage(matchIndex);
-        setOverrideImageUrl(null);
-      } else {
-        setOverrideImageUrl(variant.imageUrl);
-      }
-    } else {
-      setOverrideImageUrl(null);
-    }
+    setOverrideImageUrl(null);
   };
 
   const handleAddToCart = () => {
@@ -192,7 +181,11 @@ export function ProductDetailPage() {
       <div className="product-detail__top">
         <div className="gallery">
           <div className="gallery__main">
-            {mainImageSrc ? <img src={mainImageSrc} alt={mainImageAlt} /> : null}
+            {mainImageSrc && failedImageUrl !== mainImageSrc ? (
+              <img src={mainImageSrc} alt={mainImageAlt} onError={() => setFailedImageUrl(mainImageSrc)} />
+            ) : (
+              <div className="product-card__media-placeholder" aria-hidden="true" />
+            )}
           </div>
           {data.images.length > 1 ? (
             <div className="gallery__thumbs">
@@ -201,14 +194,11 @@ export function ProductDetailPage() {
                   key={item.url}
                   type="button"
                   className={
-                    !overrideImageUrl && index === activeImage
+                    item.url === mainImageSrc
                       ? 'gallery__thumb gallery__thumb--active'
                       : 'gallery__thumb'
                   }
-                  onClick={() => {
-                    setOverrideImageUrl(null);
-                    setActiveImage(index);
-                  }}
+                  onClick={() => setOverrideImageUrl(item.url)}
                   aria-label={`Xem ảnh ${index + 1} của ${data.name}`}
                 >
                   <img src={item.url} alt="" />

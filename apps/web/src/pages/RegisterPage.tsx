@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { isValidVnPhone } from '../utils/validation';
 import { Button, Input } from '../components/ui';
 
 export function RegisterPage() {
@@ -20,6 +21,10 @@ export function RegisterPage() {
     setError(null);
     if (password !== confirmPassword) {
       setError('Mật khẩu nhập lại không khớp');
+      return;
+    }
+    if (!isValidVnPhone(phone)) {
+      setError('Số điện thoại không hợp lệ');
       return;
     }
     setSubmitting(true);
@@ -79,6 +84,7 @@ export function RegisterPage() {
 
           <Input
             id="register-phone"
+            maxLength={20}
             label="Số điện thoại (không bắt buộc)"
             type="tel"
             autoComplete="tel"
