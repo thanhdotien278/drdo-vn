@@ -7,7 +7,7 @@ export type CouponRedemptionStatus = (typeof COUPON_REDEMPTION_STATUSES)[number]
  * Epic 9 — one coupon redemption per order (ERD `COUPON_REDEMPTIONS`). The
  * unique `orderId` index is the DB safeguard for the one-coupon-per-order
  * rule. Usage limits count `applied` rows only: a pre-shipment cancellation
- * flips the row to `released` (claim-before-work, ADR-0011), freeing the
+ * flips the row to `released` and restores counters atomically, freeing the
  * limit without deleting the audit trail. `code` is a snapshot so history
  * stays legible after the coupon is renamed or soft-deleted.
  */

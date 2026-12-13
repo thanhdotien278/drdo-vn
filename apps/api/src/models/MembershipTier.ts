@@ -13,7 +13,7 @@ const membershipTierSchema = new Schema(
   {
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
-    minLifetimePoints: { type: Number, required: true, min: 0, default: 0 },
+    minLifetimePoints: { type: Number, unique: true, required: true, min: 0, default: 0 },
     earnMultiplier: { type: Number, required: true, min: 0, default: 1 },
     freeShippingThreshold: { type: Number, default: null, min: 0 },
     isActive: { type: Boolean, default: true, index: true },

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
+import { CouponCustomerUsageModel } from '../../models/CouponCustomerUsage.js';
 
 /**
  * Epic 9 integration checks — promotions/coupons admin CRUD, the QA §14.5
@@ -126,6 +127,7 @@ before(async () => {
     PromotionModel.deleteMany({}),
     CouponModel.deleteMany({}),
     CouponRedemptionModel.deleteMany({}),
+    CouponCustomerUsageModel.deleteMany({}),
     AuditLogModel.deleteMany({}),
     ProductModel.deleteMany({}),
     BrandModel.deleteMany({}),
@@ -907,4 +909,83 @@ test('Story 5.2 AC-3: Guest self-cancel and Customer self-cancel release coupon 
     body: { items: guestItems, couponCode: 'ONCE1' },
   });
   assert.equal(freedAgain.status, 200, JSON.stringify(freedAgain.body));
+});
+
+for (const limit of ['usageLimitTotal', 'usageLimitPerCustomer']) {
+  test(`20 concurrent checkouts respect ${limit} and repeated release restores one use`, async () => {
+    const { CouponModel } = await import('../../models/Coupon.js');
+    const { CouponRedemptionModel } = await import('../../models/CouponRedemption.js');
+    const { releaseCouponRedemption } = await import('./promotion.service.js');
+    const coupon = await CouponModel.create({ code: limit, promotionId: promotionIds.cap, [limit]: 1 });
+    const token = await login('promo-f@test.dev');
+    await clearCart(token);
+    await addToCart(token, products.x300.id, 1);
+    const results = await Promise.all(Array.from({ length: 20 }, () =>
+      checkoutOrder(token, { couponCode: coupon.code }),
+    ));
+    assert.equal(results.filter(r => r.status === 201).length, 1);
+    const code = limit === 'usageLimitTotal' ? 'COUPON_USAGE_LIMIT_REACHED' : 'COUPON_CUSTOMER_LIMIT_REACHED';
+    assert.deepEqual(results.filter(r => r.status !== 201).map(r => errorCode(r.body)), Array(19).fill(code));
+    const key = { couponId: coupon._id };
+    const rows = await CouponRedemptionModel.find(key);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'applied');
+    async function checkCounts(expected: number) {
+      assert.equal((await CouponModel.findById(coupon._id))?.appliedCount, expected);
+      assert.equal((await CouponCustomerUsageModel.findOne(key))?.appliedCount, expected);
+    }
+    await checkCounts(1);
+    await Promise.all([1, 2].map(() => releaseCouponRedemption(rows[0].orderId)));
+    await checkCounts(0);
+    assert.equal(await CouponRedemptionModel.countDocuments({ ...key, status: 'released' }), 1);
+  });
+}
+
+test('100% coupon leaves no redeemable points and inactive ranks grant no coupon', async () => {
+  const { PromotionModel } = await import('../../models/Promotion.js');
+  const { CouponModel } = await import('../../models/Coupon.js');
+  const { MembershipTierModel } = await import('../../models/MembershipTier.js');
+  const { UserModel } = await import('../../models/User.js');
+  const { aggregatePoints, appendEntry } = await import('../loyalty/loyalty.service.js');
+  const token = await login('promo-c@test.dev');
+  const user = await UserModel.findOne({ email: 'promo-c@test.dev' }).orFail();
+  await appendEntry({ userId: user._id, kind: 'adjustment', delta: 500 });
+  const before = await aggregatePoints(user._id);
+  await clearCart(token);
+  await addToCart(token, products.x300.id, 1);
+  const promo = await PromotionModel.create({
+    name: 'Free', discountType: 'percentage', discountValue: 100, tierCodes: ['SILVER'],
+  });
+  await CouponModel.create({ code: 'FREE', promotionId: promo._id });
+  const prev = await preview(token, { couponCode: 'FREE' });
+  assert.equal((prev.body.data as { loyalty: { maxRedeemablePoints: number } }).loyalty.maxRedeemablePoints, 0);
+  const res = await checkoutOrder(token, { couponCode: 'FREE', pointsToRedeem: 100 });
+  assert.equal(errorCode(res.body), 'POINTS_CAP_EXCEEDED');
+  assert.deepEqual(await aggregatePoints(user._id), before);
+  await MembershipTierModel.updateOne({ code: 'SILVER' }, { isActive: false });
+  for (const submit of [preview, checkoutOrder]) {
+    assert.equal(errorCode((await submit(token, { couponCode: 'FREE' })).body), 'COUPON_TIER_INELIGIBLE');
+  }
+});
+
+test('a duplicate order aborts both coupon counters, rollback frees both', async () => {
+  const { Types } = await import('mongoose');
+  const { CouponModel } = await import('../../models/Coupon.js');
+  const { claimCouponRedemption, resolveCoupon, releaseCouponRedemption } = await import('./promotion.service.js');
+  const coupon = await CouponModel.create({ code: 'ROLLBACK', promotionId: promotionIds.cap });
+  const userId = String(new Types.ObjectId());
+  const applied = await resolveCoupon({
+    code: coupon.code, userId, products: new Map(),
+    lines: [{ productId: new Types.ObjectId(products.x300.id), lineTotal: 300_000 }],
+  });
+  const order = { _id: new Types.ObjectId(), orderNo: 'ROLLBACK' };
+  await claimCouponRedemption(applied, order, userId);
+  await assert.rejects(claimCouponRedemption(applied, order, userId), { code: 11000 });
+  const key = { couponId: coupon._id, userId };
+  assert.equal((await CouponModel.findById(coupon._id))?.appliedCount, 1);
+  assert.equal((await CouponCustomerUsageModel.findOne(key))?.appliedCount, 1);
+  await releaseCouponRedemption(order._id, 'rollback');
+  assert.equal(await redemptionFor(order.orderNo), null);
+  assert.equal((await CouponModel.findById(coupon._id))?.appliedCount, 0);
+  assert.equal((await CouponCustomerUsageModel.findOne(key))?.appliedCount, 0);
 });

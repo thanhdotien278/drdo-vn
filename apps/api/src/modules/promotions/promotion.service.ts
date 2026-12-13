@@ -1,4 +1,6 @@
-import { Types } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { CouponCustomerUsageModel } from '../../models/CouponCustomerUsage.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { CouponModel, type CouponDocument } from '../../models/Coupon.js';
 import { CouponRedemptionModel } from '../../models/CouponRedemption.js';
@@ -28,8 +30,7 @@ import {
  * resources with audited CRUD and soft delete; checkout/preview validate a
  * `couponCode` through `resolveCoupon`, which applies the rejection order and
  * error codes fixed by QA §14.5. Usage limits count `applied` redemptions
- * only — the check-then-insert is NOT atomic (accepted residual race, same
- * as the loyalty ledger; no DB transactions per ADR-0011).
+ * only. Checkout claims both limits in the redemption transaction.
  */
 
 const nullableDate = z.preprocess(
@@ -717,8 +718,7 @@ export async function resolveCoupon(input: ResolveCouponInput): Promise<Resolved
     throw new ApiError(400, 'COUPON_NOT_APPLICABLE', 'Mã giảm giá không áp dụng cho giỏ hàng này');
   }
 
-  // Usage limits count `applied` rows only. Check-then-insert is not atomic —
-  // the same accepted residual race as the loyalty ledger (ADR-0011).
+  // Advisory for preview. The transaction enforces both limits again.
   if (coupon.usageLimitTotal != null) {
     const used = await usageCountFor(coupon._id);
     if (used >= coupon.usageLimitTotal) {
@@ -791,16 +791,80 @@ function scopeBase(
   return base;
 }
 
-/**
- * Pre-shipment cancellation release (QA §14.5): a claim-before-work update
- * flips the one `applied` redemption to `released`, freeing the usage limits.
- * Orders without a coupon — or an already-released replay — are no-ops.
- */
+// Initialize missing counters from legacy rows BEFORE changing the redemption.
+// Every successful operation writes the same coupon, so competing snapshots
+// conflict and retry even for the first claim by a new customer.
+async function changeUsage(
+  couponId: Types.ObjectId,
+  userId: Types.ObjectId | string | null,
+  delta: 1 | -1,
+  session: ClientSession,
+): Promise<void> {
+  const coupon = await CouponModel.findById(couponId).session(session).orFail();
+  if (delta > 0 && (!coupon.isActive || coupon.isDeleted)) {
+    throw new ApiError(400, 'COUPON_INACTIVE', 'Mã giảm giá không còn hiệu lực');
+  }
+  const applied = { couponId, status: 'applied' };
+  const total = coupon.appliedCount ?? await CouponRedemptionModel.countDocuments(applied).session(session);
+  if (delta > 0 && coupon.usageLimitTotal != null && total >= coupon.usageLimitTotal) {
+    throw new ApiError(400, 'COUPON_USAGE_LIMIT_REACHED', 'Mã giảm giá đã hết lượt sử dụng');
+  }
+  coupon.appliedCount = total + delta;
+  await coupon.save({ session });
+
+  const limit = coupon.usageLimitPerCustomer;
+  if (!userId) {
+    if (delta > 0 && limit != null) {
+      throw new ApiError(400, 'COUPON_CUSTOMER_LIMIT_REACHED', 'Vui lòng đăng nhập để sử dụng mã này');
+    }
+    return;
+  }
+  const key = { couponId, userId };
+  const usage = await CouponCustomerUsageModel.findOne(key).session(session);
+  const used = usage?.appliedCount ??
+    await CouponRedemptionModel.countDocuments({ ...applied, userId }).session(session);
+  if (delta > 0 && limit != null && used >= limit) {
+    throw new ApiError(400, 'COUPON_CUSTOMER_LIMIT_REACHED', 'Bạn đã dùng hết lượt của mã này');
+  }
+  await CouponCustomerUsageModel.updateOne(
+    key, { $set: { appliedCount: used + delta } }, { session, upsert: true, runValidators: true },
+  );
+}
+
+export async function claimCouponRedemption(
+  applied: ResolvedCoupon,
+  order: { _id: Types.ObjectId; orderNo: string },
+  userId: string | null,
+): Promise<void> {
+  await withMongoTransaction(async (session) => {
+    const couponId = applied.coupon._id;
+    await changeUsage(couponId, userId, 1, session);
+    await new CouponRedemptionModel({
+      couponId,
+      promotionId: applied.promotion._id,
+      orderId: order._id,
+      orderNo: order.orderNo,
+      userId,
+      code: applied.coupon.code,
+      discountAmount: applied.discountAmount,
+    }).save({ session });
+  });
+}
+
 export async function releaseCouponRedemption(
   orderId: Types.ObjectId | string,
+  mode: 'cancel' | 'rollback' = 'cancel',
 ): Promise<void> {
-  await CouponRedemptionModel.updateOne(
-    { orderId, status: 'applied' },
-    { $set: { status: 'released', releasedAt: new Date() } },
-  ).exec();
+  await withMongoTransaction(async (session) => {
+    const row = await CouponRedemptionModel.findOne({ orderId, status: 'applied' }).session(session);
+    if (!row) return;
+    await changeUsage(row.couponId, row.userId ?? null, -1, session);
+    if (mode === 'rollback') {
+      await row.deleteOne({ session });
+    } else {
+      row.status = 'released';
+      row.releasedAt = new Date();
+      await row.save({ session });
+    }
+  });
 }

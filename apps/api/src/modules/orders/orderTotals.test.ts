@@ -71,8 +71,7 @@ test('computes grandTotal = subtotal - discount - points discount + shipping', (
 test('clamps grandTotal at 0 when discounts exceed the payable amount', () => {
   const totals = computeOrderTotals({
     lineItems: [{ lineTotal: 100_000 }],
-    discountAmount: 100_000,
-    pointsRedeemed: 5_000,
+    discountAmount: 150_000,
     shippingFee: 30_000,
   });
 
@@ -130,4 +129,12 @@ test('rejects an invalid coupon snapshot', () => {
       }),
     (error: unknown) => error instanceof ApiError && error.status === 400,
   );
+});
+
+test('points cannot pay shipping or exceed the remaining merchandise value', () => {
+  const input = { lineItems: [{ lineTotal: 100_000 }], shippingFee: 30_000, pointsRedeemed: 100 };
+  for (const discountAmount of [100_000, 99_001]) {
+    assert.throws(() => computeOrderTotals({ ...input, discountAmount }), { code: 'POINTS_CAP_EXCEEDED' });
+  }
+  assert.equal(computeOrderTotals({ ...input, discountAmount: 99_000 }).grandTotal, 30_000);
 });

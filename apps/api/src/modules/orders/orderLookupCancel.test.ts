@@ -281,8 +281,10 @@ test('AC-2 & AC-3: Customer self-cancels own pending order, cannot cancel other 
   const { UserModel } = await import('../../models/User.js');
   const custA = await UserModel.findOne({ email: 'lookup-cust-a@test.dev' }).exec();
   assert.ok(custA);
+  const { CouponModel } = await import('../../models/Coupon.js');
+  const coupon = await CouponModel.create({ code: 'LEGACY-' + order1.id, promotionId: order1.id });
   await CouponRedemptionModel.create({
-    couponId: order1.id,
+    couponId: coupon._id,
     promotionId: order1.id,
     orderId: order1.id,
     orderNo: order1.orderNo,
@@ -300,6 +302,7 @@ test('AC-2 & AC-3: Customer self-cancels own pending order, cannot cancel other 
   assert.equal((cancelRes.body.data as { orderStatus: string }).orderStatus, 'cancelled');
   const redemption = await CouponRedemptionModel.findOne({ orderId: order1.id }).exec();
   assert.equal(redemption?.status, 'released');
+  assert.equal((await CouponModel.findById(coupon._id))?.appliedCount, 0);
 
   // Non-pending statuses (processing, shipped, delivered) are rejected with 400
   const { OrderModel } = await import('../../models/Order.js');

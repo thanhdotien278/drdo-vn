@@ -1,4 +1,5 @@
-import { Types } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { UserModel } from '../../models/User.js';
 import {
@@ -28,22 +29,10 @@ import {
 } from './loyalty.dto.js';
 import {
   POINT_VALUE_VND,
-  POINTS_REDEMPTION_CAP_RATIO,
+  redemptionCap,
   POINTS_REDEMPTION_STEP,
   SHIPPING_FEE_VND,
 } from '../orders/orderTotals.js';
-
-/**
- * Epic 8 — loyalty ledger and membership tiers (FR-08).
- *
- * Append-only ledger, no mutable balance counter (ADR-0011 claim-before-work
- * style): every write re-aggregates `balance = Σ delta` and stores it on the
- * row as the `balanceAfter` audit snapshot. The negative-balance check guards
- * sequential writes only — aggregate-then-insert is NOT atomic, so two truly
- * concurrent appends can both observe the pre-write balance and both insert.
- * That residual race is accepted (no DB transactions per ADR-0011); the
- * `balanceAfter` snapshots make any anomaly visible for manual correction.
- */
 
 const SYSTEM_ACTOR: AuditActorInput = { userId: null, role: 'system', label: 'Hệ thống' };
 
@@ -55,6 +44,7 @@ export interface LoyaltyPointsAggregate {
 /** balance = Σ delta; lifetimeEarned = Σ positive delta excluding refund entries. */
 export async function aggregatePoints(
   userId: Types.ObjectId | string,
+  session?: ClientSession,
 ): Promise<LoyaltyPointsAggregate> {
   const [row] = await LoyaltyLedgerEntryModel.aggregate<{
     balance: number;
@@ -76,7 +66,7 @@ export async function aggregatePoints(
         },
       },
     },
-  ]).exec();
+  ]).option({ session }).exec();
   return { balance: row?.balance ?? 0, lifetimeEarned: row?.lifetimeEarned ?? 0 };
 }
 
@@ -109,9 +99,10 @@ export async function getOrCreateAccount(
 
 export async function getActiveTierByCode(
   tierCode: string | null | undefined,
+  session: ClientSession | null = null,
 ): Promise<MembershipTierDocument | null> {
   if (!tierCode) return null;
-  return MembershipTierModel.findOne({ code: tierCode, isActive: true }).exec();
+  return MembershipTierModel.findOne({ code: tierCode, isActive: true }).session(session).exec();
 }
 
 export interface AppendEntryInput {
@@ -124,20 +115,32 @@ export interface AppendEntryInput {
   orderNo?: string;
 }
 
-/**
- * Appends one ledger row. The balance is re-derived at write time and the
- * write is refused when it would push the balance negative. This is a
- * sequential-only guarantee, not serialization: concurrent appends race the
- * aggregate and can both pass — accepted under the no-transactions rule.
- */
-export async function appendEntry(input: AppendEntryInput): Promise<LoyaltyLedgerEntryDocument> {
-  const { balance } = await aggregatePoints(input.userId);
+async function withLockedAccount<T>(
+  userId: Types.ObjectId | string,
+  work: (account: LoyaltyAccountDocument, session: ClientSession) => Promise<T>,
+): Promise<T> {
+  // Materialize the unique account before starting a retryable transaction.
+  await getOrCreateAccount(userId);
+  return withMongoTransaction(async (session) => {
+    const account = await LoyaltyAccountModel.findOneAndUpdate(
+      { userId }, { $inc: { ledgerRevision: 1 } }, { session, new: true },
+    ).orFail();
+    return work(account, session);
+  });
+}
+
+async function appendLocked(
+  input: AppendEntryInput,
+  account: LoyaltyAccountDocument,
+  session: ClientSession,
+): Promise<LoyaltyLedgerEntryDocument> {
+  const { balance, lifetimeEarned } = await aggregatePoints(input.userId, session);
   const balanceAfter = balance + input.delta;
   if (balanceAfter < 0) {
     throw new ApiError(400, 'INSUFFICIENT_POINTS', 'Số dư điểm không đủ');
   }
   const actor = input.actor ?? SYSTEM_ACTOR;
-  return LoyaltyLedgerEntryModel.create({
+  const entry = await new LoyaltyLedgerEntryModel({
     userId: input.userId,
     kind: input.kind,
     delta: input.delta,
@@ -150,7 +153,19 @@ export async function appendEntry(input: AppendEntryInput): Promise<LoyaltyLedge
       role: actor.role ?? null,
       label: actor.label ?? '',
     },
-  });
+  }).save({ session });
+  if (input.delta > 0 && input.kind !== 'refund') {
+    await promoteLocked(account, lifetimeEarned + input.delta, balanceAfter, session);
+  }
+  return entry;
+}
+
+export async function appendEntry(input: AppendEntryInput): Promise<LoyaltyLedgerEntryDocument> {
+  return withLockedAccount(input.userId, (account, session) => appendLocked(input, account, session));
+}
+
+export function awardedPoints(base: number, multiplier: number): number {
+  return Math.floor(Math.round(base * multiplier * 10_000) / 10_000);
 }
 
 /**
@@ -170,20 +185,18 @@ export async function accrueForOrder(
   const earnBase = order.totals.grandTotal - order.totals.shippingFee;
   const base = Math.floor(Math.max(0, earnBase) / 1000);
 
-  const account = await getOrCreateAccount(order.userId);
-  const tier = await getActiveTierByCode(account.tierCode);
-  const multiplier = tier?.earnMultiplier ?? 1;
-  const awarded = Math.floor(base * multiplier);
-
   try {
-    await appendEntry({
-      userId: order.userId,
-      kind: 'accrual',
-      delta: awarded,
-      orderId: order._id,
-      orderNo: order.orderNo,
-      reason: `Tích điểm đơn hàng ${order.orderNo}`,
-      actor: actor ?? SYSTEM_ACTOR,
+    await withLockedAccount(order.userId, async (account, session) => {
+      const tier = await getActiveTierByCode(account.tierCode, session);
+      await appendLocked({
+        userId: account.userId,
+        kind: 'accrual',
+        delta: awardedPoints(base, tier?.earnMultiplier ?? 1),
+        orderId: order._id,
+        orderNo: order.orderNo,
+        reason: `Tích điểm đơn hàng ${order.orderNo}`,
+        actor: actor ?? SYSTEM_ACTOR,
+      }, account, session);
     });
   } catch (error) {
     // Duplicate accrual for this order — exactly-once safeguard fired.
@@ -192,56 +205,54 @@ export async function accrueForOrder(
     }
     throw error;
   }
-
-  if (awarded > 0) {
-    await recalculateTier(order.userId, account);
-  }
 }
 
-/**
- * Upward-only tier recalculation after a positive ledger write. Rank is the
- * tier's POSITION in the active list sorted by `minLifetimePoints` — floors
- * can be edited non-monotonically, so comparing thresholds would not prove
- * "up". When the highest unlocked tier sits above the stored tier's
- * position, `tierCode` moves and a `tier_change` (delta=0) entry is written.
- * A stored tierCode that no longer resolves to an active tier cannot be
- * ranked and is left untouched rather than silently demoted.
- */
-export async function recalculateTier(
-  userId: Types.ObjectId | string,
-  account?: LoyaltyAccountDocument,
+// Inactive ranks keep their floor, but grant no benefits and cannot be targets.
+async function promoteLocked(
+  account: LoyaltyAccountDocument,
+  lifetimeEarned: number,
+  balanceAfter: number,
+  session: ClientSession,
 ): Promise<void> {
-  const resolved = account ?? (await getOrCreateAccount(userId));
-  const { lifetimeEarned } = await aggregatePoints(userId);
-  const tiers = await MembershipTierModel.find({ isActive: true })
-    .sort({ minLifetimePoints: 1 })
-    .exec();
-  const unlocked = tiers.filter((tier) => lifetimeEarned >= tier.minLifetimePoints);
-  const target = unlocked[unlocked.length - 1];
-  if (!target || target.code === resolved.tierCode) {
-    return;
-  }
-  const currentIndex = tiers.findIndex((tier) => tier.code === resolved.tierCode);
-  if (currentIndex === -1 || tiers.indexOf(target) <= currentIndex) {
-    return;
-  }
-  const fromTier = resolved.tierCode;
-  resolved.tierCode = target.code;
-  await resolved.save();
-  await appendEntry({
-    userId,
+  const current = await MembershipTierModel.findOne({ code: account.tierCode }).session(session);
+  if (!current) return;
+  const target = await MembershipTierModel.findOne({
+    isActive: true,
+    minLifetimePoints: { $gt: current.minLifetimePoints, $lte: lifetimeEarned },
+  }).sort({ minLifetimePoints: -1 }).session(session);
+  if (!target) return;
+
+  const fromTier = account.tierCode;
+  account.tierCode = target.code;
+  await account.save({ session });
+  await new LoyaltyLedgerEntryModel({
+    userId: account.userId,
     kind: 'tier_change',
     delta: 0,
+    balanceAfter,
     reason: `Nâng hạng thành viên ${fromTier} → ${target.code}`,
     actor: SYSTEM_ACTOR,
+  }).save({ session });
+}
+
+export async function undoPointsRedemption(orderId: Types.ObjectId): Promise<void> {
+  const entry = await LoyaltyLedgerEntryModel.findOne({ orderId, kind: 'redemption' });
+  if (!entry) return;
+  await withLockedAccount(entry.userId, async (_, session) => {
+    await LoyaltyLedgerEntryModel.deleteOne({ _id: entry._id }, { session });
   });
 }
 
 /**
  * Redemption rules (FR-08.7): 10đ/point, multiples of 100, ≤ balance, and
- * the discount ≤ 20% of subtotal. Violations reject with 400 — never clamp.
+ * discount ≤ both 20% of subtotal and the merchandise remaining after coupons.
  */
-export function validateRedemption(points: number, subtotal: number, balance: number): void {
+export function validateRedemption(
+  points: number,
+  subtotal: number,
+  balance: number,
+  discountAmount = 0,
+): void {
   if (!Number.isInteger(points) || points <= 0 || points % POINTS_REDEMPTION_STEP !== 0) {
     throw new ApiError(
       400,
@@ -250,8 +261,8 @@ export function validateRedemption(points: number, subtotal: number, balance: nu
     );
   }
   const discount = points * POINT_VALUE_VND;
-  if (discount > subtotal * POINTS_REDEMPTION_CAP_RATIO) {
-    throw new ApiError(400, 'POINTS_CAP_EXCEEDED', 'Điểm đổi vượt quá 20% giá trị đơn hàng');
+  if (discount > redemptionCap(subtotal, discountAmount)) {
+    throw new ApiError(400, 'POINTS_CAP_EXCEEDED', 'Điểm đổi vượt quá 20% tiền hàng hoặc số tiền còn lại sau giảm giá');
   }
   if (points > balance) {
     throw new ApiError(400, 'INSUFFICIENT_POINTS', 'Số dư điểm không đủ');
@@ -259,8 +270,8 @@ export function validateRedemption(points: number, subtotal: number, balance: nu
 }
 
 /** Largest redeemable amount for the checkout UI (still a 100-multiple). */
-export function maxRedeemablePoints(balance: number, subtotal: number): number {
-  const capPoints = Math.floor((subtotal * POINTS_REDEMPTION_CAP_RATIO) / POINT_VALUE_VND);
+export function maxRedeemablePoints(balance: number, subtotal: number, discountAmount = 0): number {
+  const capPoints = Math.floor(redemptionCap(subtotal, discountAmount) / POINT_VALUE_VND);
   const raw = Math.min(balance, capPoints);
   return Math.max(0, Math.floor(raw / POINTS_REDEMPTION_STEP) * POINTS_REDEMPTION_STEP);
 }
@@ -502,7 +513,14 @@ export async function updateMembershipTier(
   }
   if (data.isActive !== undefined) tier.isActive = data.isActive;
   if (data.displayOrder !== undefined) tier.displayOrder = data.displayOrder;
-  await tier.save();
+  try {
+    await tier.save();
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) {
+      throw new ApiError(409, 'TIER_THRESHOLD_TAKEN', 'Ngưỡng điểm đã được sử dụng');
+    }
+    throw error;
+  }
 
   await recordAudit({
     actor,
@@ -565,30 +583,28 @@ export async function adjustCustomerPoints(
   const data = parseInput(adjustmentSchema, input);
   const user = await findLoyaltyCustomer(id);
 
-  const entry = await appendEntry({
-    userId: user._id,
-    kind: 'adjustment',
-    delta: data.points,
-    reason: data.reason,
-    actor,
+  return withLockedAccount(user._id, async (account, session) => {
+    const entry = await appendLocked({
+      userId: user._id,
+      kind: 'adjustment',
+      delta: data.points,
+      reason: data.reason,
+      actor,
+    }, account, session);
+
+    await recordAudit({
+      actor,
+      action: 'loyalty.points_adjustment',
+      entityType: 'loyalty',
+      entityId: entry._id,
+      nextValue: {
+        userId: String(user._id),
+        delta: entry.delta,
+        balanceAfter: entry.balanceAfter,
+      },
+      note: data.reason,
+    }, session);
+
+    return toLoyaltyEntryDto(entry);
   });
-
-  await recordAudit({
-    actor,
-    action: 'loyalty.points_adjustment',
-    entityType: 'loyalty',
-    entityId: entry._id,
-    nextValue: {
-      userId: String(user._id),
-      delta: entry.delta,
-      balanceAfter: entry.balanceAfter,
-    },
-    note: data.reason,
-  });
-
-  if (data.points > 0) {
-    await recalculateTier(user._id);
-  }
-
-  return toLoyaltyEntryDto(entry);
 }

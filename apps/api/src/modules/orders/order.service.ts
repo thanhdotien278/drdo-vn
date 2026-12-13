@@ -9,8 +9,6 @@ import {
   type OrderDocument,
 } from '../../models/Order.js';
 import { OrderStatusEventModel } from '../../models/OrderStatusEvent.js';
-import { CouponRedemptionModel } from '../../models/CouponRedemption.js';
-import { LoyaltyLedgerEntryModel } from '../../models/LoyaltyLedgerEntry.js';
 import { ProductModel, primaryImage, type ProductDocument, type ProductVariant } from '../../models/Product.js';
 import type { UserDto } from '../auth/auth.dto.js';
 import { ApiError } from '../../utils/apiError.js';
@@ -40,12 +38,13 @@ import {
   refundPointsForOrder,
   resolveEffectiveShipping,
   validateRedemption,
+  undoPointsRedemption,
   type EffectiveShippingResult,
 } from '../loyalty/loyalty.service.js';
 import {
   releaseCouponRedemption,
   resolveCoupon,
-  type ResolvedCoupon,
+  claimCouponRedemption,
 } from '../promotions/promotion.service.js';
 import { getShopSettings, type ShopSettingsDto } from '../settings/settings.service.js';
 import {
@@ -324,32 +323,14 @@ async function reserveOrderStock(lines: OrderLine[]): Promise<void> {
   }
 }
 
-/** Epic 9 — the redemption row tying the applied coupon to the new order. */
-async function writeCouponRedemption(
-  applied: ResolvedCoupon,
-  order: OrderDocument,
-  userId: string | null,
-): Promise<void> {
-  await CouponRedemptionModel.create({
-    couponId: applied.coupon._id,
-    promotionId: applied.promotion._id,
-    orderId: order._id,
-    orderNo: order.orderNo,
-    userId,
-    code: applied.coupon.code,
-    discountAmount: applied.discountAmount,
-    status: 'applied',
-  });
-}
-
 async function undoOrderWrites(orderId: Types.ObjectId | undefined, lines: OrderLine[]): Promise<void> {
   if (orderId) {
     await OrderItemModel.deleteMany({ orderId }).catch(() => undefined);
     await OrderStatusEventModel.deleteMany({ orderId }).catch(() => undefined);
     // Epic 8 — a compensated order must not leave its redemption behind.
-    await LoyaltyLedgerEntryModel.deleteMany({ orderId }).catch(() => undefined);
+    await undoPointsRedemption(orderId).catch(() => undefined);
     // Epic 9 — same for the coupon redemption written inside the try block.
-    await CouponRedemptionModel.deleteMany({ orderId }).catch(() => undefined);
+    await releaseCouponRedemption(orderId, 'rollback').catch(() => undefined);
     await OrderModel.deleteOne({ _id: orderId }).catch(() => undefined);
   }
   for (const line of lines) {
@@ -412,8 +393,8 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
   // Epic 8/9 — coupon and loyalty resolve BEFORE stock is reserved so a
   // rejected coupon/redemption never leaks reservations. Totals ordering
   // (Epic 8 contract): subtotal → coupon discountAmount → site/tier free
-  // shipping on (subtotal − discountAmount) → points redemption (cap still
-  // on the full subtotal).
+  // shipping on (subtotal − discountAmount) → points capped by both
+  // 20% of subtotal and the remaining merchandise value.
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
   const settings = await getShopSettings();
 
@@ -424,10 +405,6 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     const loyaltyAccount = await getOrCreateAccount(user.id);
     loyaltyTierCode = loyaltyAccount.tierCode;
     tier = await getActiveTierByCode(loyaltyAccount.tierCode);
-    if (data.pointsToRedeem > 0) {
-      const { balance } = await aggregatePoints(user.id);
-      validateRedemption(data.pointsToRedeem, subtotal, balance);
-    }
   }
 
   const applied = data.couponCode
@@ -436,11 +413,15 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
         userId: user ? user.id : null,
         lines,
         products,
-        tierCode: loyaltyTierCode,
+        tierCode: tier?.code,
       })
     : null;
 
   const discountAmount = applied?.discountAmount ?? 0;
+  if (user && data.pointsToRedeem > 0) {
+    const { balance } = await aggregatePoints(user.id);
+    validateRedemption(data.pointsToRedeem, subtotal, balance, discountAmount);
+  }
   const shippingFee = computeShipping(subtotal - discountAmount, settings, tier).shippingFee;
   const totals = computeOrderTotals({
     lineItems: lines,
@@ -498,7 +479,7 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     // makes a second coupon on the same order impossible, and
     // `undoOrderWrites` removes it if anything below fails.
     if (applied) {
-      await writeCouponRedemption(applied, order!, user ? user.id : null);
+      await claimCouponRedemption(applied, order!, user ? user.id : null);
     }
     await recordAudit({
       actor: user
@@ -613,6 +594,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
 
   const account = await getAccount(user.id);
   const tierCode = account?.tierCode ?? 'BRONZE';
+  const tier = await getActiveTierByCode(tierCode);
   // Epic 9 — the same resolveCoupon validation as checkout, so the checkout
   // screen shows real discounts and never disagrees with the order (§14.6).
   const applied = data.couponCode
@@ -621,14 +603,13 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
         userId: user.id,
         lines,
         products,
-        tierCode,
+        tierCode: tier?.code,
       })
     : null;
   const discountAmount = applied?.discountAmount ?? 0;
-  const tier = await getActiveTierByCode(tierCode);
   const { balance } = await aggregatePoints(user.id);
   if (data.pointsToRedeem > 0) {
-    validateRedemption(data.pointsToRedeem, subtotal, balance);
+    validateRedemption(data.pointsToRedeem, subtotal, balance, discountAmount);
   }
   const shippingResult = computeShipping(subtotal - discountAmount, settings, tier);
 
@@ -649,7 +630,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
       freeShippingThreshold: shippingResult.effectiveThreshold,
       freeShippingApplied: shippingResult.freeShippingApplied,
       freeShippingSource: shippingResult.freeShippingSource,
-      maxRedeemablePoints: maxRedeemablePoints(balance, subtotal),
+      maxRedeemablePoints: maxRedeemablePoints(balance, subtotal, discountAmount),
       pointsToRedeem: data.pointsToRedeem,
     },
   };

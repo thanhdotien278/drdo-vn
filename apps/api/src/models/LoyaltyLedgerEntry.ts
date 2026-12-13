@@ -59,6 +59,11 @@ loyaltyLedgerEntrySchema.index(
   },
 );
 
+loyaltyLedgerEntrySchema.index(
+  { orderId: 1, kind: 1 },
+  { unique: true, partialFilterExpression: { kind: 'redemption' } },
+);
+
 export type LoyaltyLedgerEntry = InferSchemaType<typeof loyaltyLedgerEntrySchema>;
 export type LoyaltyLedgerEntryDocument = HydratedDocument<LoyaltyLedgerEntry>;
 export const LoyaltyLedgerEntryModel = model('LoyaltyLedgerEntry', loyaltyLedgerEntrySchema);

@@ -111,6 +111,8 @@ async function ledgerFor(email: string) {
 }
 
 const CUSTOMERS = [
+  'loyal-race@test.dev',
+  'loyal-rank@test.dev',
   'loyal-accrue@test.dev',
   'loyal-multiplier@test.dev',
   'loyal-upgrade@test.dev',
@@ -895,4 +897,58 @@ test('aggregatePoints excludes kind=refund from lifetimeEarned', async () => {
   const after = await aggregatePoints(id);
   assert.equal(after.balance, before.balance + 400);
   assert.equal(after.lifetimeEarned, before.lifetimeEarned, 'refund must not inflate lifetimeEarned');
+});
+
+test('two concurrent checkouts cannot spend the same 500 points twice', async () => {
+  const email = 'loyal-race@test.dev';
+  const token = await login(email);
+  const admin = await login('loyal-admin@test.dev');
+  assert.equal((await adjustPoints(admin, await userId(email), 500, 'Bonus')).status, 201);
+  assert.equal((await addToCart(token, products.mid.id, 1)).status, 201);
+  const results = await Promise.all([1, 2].map(() => checkoutOrder(token, { pointsToRedeem: 500 })));
+  assert.deepEqual(results.map(r => r.status).sort(), [201, 400]);
+  assert.equal(errorCode(results.find(r => r.status === 400)!.body), 'INSUFFICIENT_POINTS');
+  const entries = await ledgerFor(email);
+  assert.deepEqual(entries.map(e => e.balanceAfter), [500, 0]);
+  assert.equal(entries.reduce((sum, e) => sum + e.delta, 0), 0);
+});
+
+test('concurrent adjustments promote through SILVER to GOLD without a stale downgrade', async () => {
+  const email = 'loyal-rank@test.dev';
+  const id = await userId(email);
+  const admin = await login('loyal-admin@test.dev');
+  const results = await Promise.all([2000, 3000].map(n => adjustPoints(admin, id, n, 'Bonus')));
+  assert.deepEqual(results.map(r => r.status), [201, 201]);
+  const { getAccount } = await import('./loyalty.service.js');
+  assert.equal((await getAccount(id))?.tierCode, 'GOLD');
+  const changes = (await ledgerFor(email)).filter(e => e.kind === 'tier_change');
+  assert.equal(changes.length, 2);
+  assert.match(changes[1].reason, /SILVER → GOLD/);
+});
+
+test('fractional multipliers round correctly', async () => {
+  const { awardedPoints } = await import('./loyalty.service.js');
+  assert.equal(awardedPoints(100, 1.15), 115);
+  assert.equal(awardedPoints(101, 1.15), 116);
+});
+
+test('duplicate tier floors are rejected', async () => {
+  const { MembershipTierModel } = await import('../../models/MembershipTier.js');
+  const silver = await MembershipTierModel.findOne({ code: 'SILVER' }).orFail();
+  const res = await api('PATCH', '/api/admin/loyalty/tiers/' + silver.id, {
+    token: await login('loyal-admin@test.dev'), body: { minLifetimePoints: 5000 },
+  });
+  assert.equal(res.status, 409);
+  assert.equal(errorCode(res.body), 'TIER_THRESHOLD_TAKEN');
+});
+
+test('replaying a redemption for the same order cannot debit a funded account twice', async () => {
+  const { Types } = await import('mongoose');
+  const { aggregatePoints, appendEntry, redeemPoints } = await import('./loyalty.service.js');
+  const userId = new Types.ObjectId();
+  await appendEntry({ userId, kind: 'adjustment', delta: 500 });
+  const input = { userId, orderId: new Types.ObjectId(), orderNo: 'REPLAY', points: 100 };
+  await redeemPoints(input);
+  await assert.rejects(redeemPoints(input), { code: 11000 });
+  assert.equal((await aggregatePoints(userId)).balance, 400);
 });

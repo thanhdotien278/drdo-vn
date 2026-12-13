@@ -13,6 +13,8 @@ const couponSchema = new Schema(
     // No maxlength: soft delete appends `--del-<ts>` beyond the 50-char API limit.
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     promotionId: { type: Schema.Types.ObjectId, ref: 'Promotion', required: true, index: true },
+    // Missing until the first claim/release imports existing applied rows.
+    appliedCount: { type: Number, min: 0 },
     usageLimitTotal: { type: Number, default: null, min: 1 },
     usageLimitPerCustomer: { type: Number, default: null, min: 1 },
     isActive: { type: Boolean, default: true, index: true },

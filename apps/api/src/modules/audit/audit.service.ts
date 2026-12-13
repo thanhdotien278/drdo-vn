@@ -1,4 +1,4 @@
-import type { Types } from 'mongoose';
+import type { ClientSession, Types } from 'mongoose';
 import { AuditLogModel, type AuditLogDocument } from '../../models/AuditLog.js';
 import { ApiError } from '../../utils/apiError.js';
 
@@ -33,7 +33,7 @@ export interface AuditEntryInput {
  * silently; they should write the log inside the same flow/transaction as
  * the audited change.
  */
-export async function recordAudit(entry: AuditEntryInput): Promise<AuditLogDocument> {
+export async function recordAudit(entry: AuditEntryInput, session?: ClientSession): Promise<AuditLogDocument> {
   const action = entry.action?.trim();
   const entityType = entry.entityType?.trim();
   const entityId = entry.entityId == null ? '' : String(entry.entityId).trim();
@@ -44,7 +44,7 @@ export async function recordAudit(entry: AuditEntryInput): Promise<AuditLogDocum
 
   const actor = entry.actor ?? null;
 
-  return AuditLogModel.create({
+  const doc = {
     actor: {
       userId: actor?.userId ?? null,
       role: actor?.role ?? null,
@@ -56,5 +56,7 @@ export async function recordAudit(entry: AuditEntryInput): Promise<AuditLogDocum
     previousValue: entry.previousValue ?? null,
     nextValue: entry.nextValue ?? null,
     note: entry.note?.trim() ?? '',
-  });
+  };
+  if (!session) return AuditLogModel.create(doc);
+  return new AuditLogModel(doc).save({ session });
 }

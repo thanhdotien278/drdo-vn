@@ -17,6 +17,10 @@ export const POINT_VALUE_VND = 10;
 export const POINTS_REDEMPTION_STEP = 100;
 export const POINTS_REDEMPTION_CAP_RATIO = 0.2;
 
+export function redemptionCap(subtotal: number, discountAmount: number): number {
+  return Math.max(0, Math.min(subtotal * POINTS_REDEMPTION_CAP_RATIO, subtotal - discountAmount));
+}
+
 /** Flat shipping fee charged when no tier free-shipping benefit applies. */
 export const SHIPPING_FEE_VND = 30_000;
 
@@ -111,6 +115,9 @@ export function computeOrderTotals(input: OrderTotalsInput): OrderTotals {
   const discountAmount = toMoney(input.discountAmount ?? 0, 'discountAmount');
   const pointsRedeemed = toMoney(input.pointsRedeemed ?? 0, 'pointsRedeemed');
   const pointsDiscountAmount = pointsRedeemed * POINT_VALUE_VND;
+  if (pointsDiscountAmount > redemptionCap(subtotal, discountAmount)) {
+    throw new ApiError(400, 'POINTS_CAP_EXCEEDED', 'Điểm đổi vượt mức cho phép');
+  }
   const shippingFee = toMoney(input.shippingFee ?? 0, 'shippingFee');
 
   const couponRef = input.couponRef ?? null;

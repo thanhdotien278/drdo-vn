@@ -8,14 +8,14 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 
 ## 1. Tổng quan tiến độ
 
-- **Tổng số finding sau khi gộp trùng**: **70 finding** (**11 `DONE`**, **59 `OPEN`**) + **2 hạng mục kiểm chứng cuối** (`SEC-02`, `UI-06`).
-- **Đã hoàn tất**: `UI-01` → `UI-04` (commit `d56486f`, Pass 7 Runtime UI) và 7 mục Batch 1 (mục 5).
+- **Tổng số finding sau khi gộp trùng**: **70 finding** (**16 `DONE`**, **54 `OPEN`**) + **2 hạng mục kiểm chứng cuối** (`SEC-02`, `UI-06`).
+- **Đã hoàn tất**: `UI-01` → `UI-04` (commit `d56486f`, Pass 7 Runtime UI), 7 mục Batch 1 và 5 mục Batch 2A (mục 5).
 
 | Batch | Phạm vi | Số mục | Trạng thái | Điều kiện tiên quyết |
 | --- | --- | ---: | --- | --- |
 | Đã hoàn thành | Pass 7 (`UI-01` → `UI-04`) | 4 | **DONE** | — |
 | **Batch 1** | FE ↔ BE P0/P1 sống còn (Pass 4 + P0/P1 Pass 5) | 7 | **DONE (13/12/2026)** | — |
-| **Batch 2A** | Backend Loyalty & Coupon Concurrency (Pass 2) | 5 | **OPEN** | Đã chốt **Phương án A** (cần bật `rs0` cho dev/test & CI trước khi chạy test transaction) |
+| **Batch 2A** | Backend Loyalty & Coupon Concurrency (Pass 2) | 5 | **DONE (13/12/2026)** | MongoDB Replica Set `rs0` (dev/test/CI) |
 | **Batch 2B** | Backend Checkout, Inventory & Cart Concurrency (Pass 2) | 9 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
 | **Batch 3** | Backend Modules phụ, Dữ liệu & Nginx (Pass 3 + Pass 1) | 19 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
 | **Batch 4A** | Frontend UI Kit & Storefront còn lại (Pass 4 P2 + Pass 5 + Pass 6 UI Kit) | 17 | **OPEN** | Sau Batch 1 |
@@ -30,7 +30,7 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 - **Quyết định áp dụng**:
   - [x] **Phương án A (Đã chốt)**: Sử dụng **MongoDB multi-document transaction** cho checkout, hủy đơn, xuất kho, loyalty, coupon, review/audit và quản trị staff/taxonomy/address trên **MongoDB Replica Set** (MongoDB Atlas trên production; single-node replica set `rs0` trên dev/test/CI), kết hợp **conditional atomic updates / atomic claim** trên cùng tài nguyên cạnh tranh (số dư loyalty, bộ đếm coupon, `inventoryState`), `Idempotency-Key` cho checkout và retry cho `TransientTransactionError` / `WriteConflict`.
   - [ ] ~~Phương án B (Giữ nguyên ADR-0011 / Standalone-compatible)~~ — *Không chọn*.
-- **Lưu ý hạ tầng cho Batch 2A**: `.github/workflows/ci.yml` hiện đang chạy service `mongo:7` dạng standalone. Khi triển khai **Batch 2A**, cần cập nhật CI (`.github/workflows/ci.yml`) để khởi động `mongod --replSet rs0` + chạy `rs.initiate()` trước bước `npm run test` / `npm run test:e2e`.
+- **Hạ tầng Batch 2A — DONE (13/12/2026)**. `.github/workflows/ci.yml` khởi động `mongo:7 --replSet rs0` bằng Docker, chạy `rs.initiate()` và chờ PRIMARY trước test, seed, smoke và E2E. `apps/api/.env.example` dùng `?replicaSet=rs0`. Helper `apps/api/src/db/withMongoTransaction.ts` dùng `session.withTransaction`, retry toàn giao dịch với `TransientTransactionError` hoặc `WriteConflict` (112), chỉ retry commit với `UnknownTransactionCommitResult`.
 - **Tài liệu đã đồng bộ**: `docs/source-contract.md`, `docs/prd.md`, `docs/requirements.md`, `docs/epics.md`, `docs/erd.md`, `docs/deploy-production.md`, `README.md`.
 
 ---
@@ -78,13 +78,15 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 
 ### Batch 2A — Backend Loyalty & Coupon Concurrency (Pass 2)
 
-| ID | Mức độ | Hạng mục | Nguồn | Trạng thái | Vị trí chính |
+| ID | Mức độ | Hạng mục | Nguồn | Trạng thái | Thay đổi và kiểm chứng |
 | --- | --- | --- | --- | --- | --- |
-| `BE-01` | P0 | Hai checkout có thể tiêu cùng số dư điểm loyalty gây âm điểm (+ thiếu unique protection cho redemption) | `pass-2` (`F01`) | **OPEN** | `apps/api/src/modules/loyalty/loyalty.service.ts`, `models/LoyaltyLedgerEntry.ts` |
-| `BE-02` | P1 | Coupon có thể vượt `usageLimitTotal` và `usageLimitPerCustomer` khi nhiều checkout chạy đồng thời | `pass-2` (`F04`) | **OPEN** | `apps/api/src/modules/promotions/promotion.service.ts`, `models/CouponRedemption.ts` |
-| `BE-03` | P2 | Coupon kết hợp loyalty có thể tiêu điểm vô ích (vượt số tiền còn lại sau khi áp coupon) | `pass-2` (`F09`) | **OPEN** | `apps/api/src/modules/loyalty/loyalty.service.ts`, `modules/orders/orderTotals.ts` |
-| `BE-04` | P2 | Cập nhật tier đồng thời có thể làm sai/tụt hạng (+ chính sách tier `inactive` & trùng `minLifetimePoints`) | `pass-2` (`F10`) | **OPEN** | `apps/api/src/modules/loyalty/loyalty.service.ts` |
-| `BE-05` | P2 | Sai số floating-point khi tính hệ số điểm thưởng (`Math.floor(100 * 1.15) === 114`) | `pass-2` (`F11`) | **OPEN** | `apps/api/src/modules/loyalty/loyalty.service.ts` |
+| `BE-01` | P0 | Hai checkout có thể tiêu cùng số dư điểm loyalty gây âm điểm (+ thiếu unique protection cho redemption) | `pass-2` (`F01`) | **DONE (13/12/2026)** | `loyalty.service.ts`, `LoyaltyAccount.ts`, `LoyaltyLedgerEntry.ts`, `audit.service.ts` · Ghi `ledgerRevision` trước khi tính số dư trong transaction. Unique partial `(orderId, kind)` cho redemption. Hai checkout tranh 500 điểm, một thành công, số dư 0. Phát lại cùng đơn bị chặn. |
+| `BE-02` | P1 | Coupon có thể vượt `usageLimitTotal` và `usageLimitPerCustomer` khi nhiều checkout chạy đồng thời | `pass-2` (`F04`) | **DONE (13/12/2026)** | `promotion.service.ts`, `Coupon.ts`, `CouponCustomerUsage.ts`, `CouponRedemption.ts`, `order.service.ts` · Khởi tạo từ các lượt `applied` cũ, cập nhật hai bộ đếm cùng redemption trong transaction. Mỗi giới hạn cho đúng 1/20 checkout thành công. Release lặp chỉ hoàn một lượt, lỗi ghi và rollback không làm lệch bộ đếm. |
+| `BE-03` | P2 | Coupon kết hợp loyalty có thể tiêu điểm vô ích (vượt số tiền còn lại sau khi áp coupon) | `pass-2` (`F09`) | **DONE (13/12/2026)** | `loyalty.service.ts`, `orderTotals.ts`, `order.service.ts` · Preview và checkout giới hạn theo giá trị nhỏ hơn giữa 20% tiền hàng và phần còn lại sau coupon. Coupon 100% cho đổi tối đa 0 điểm, yêu cầu đổi bị từ chối, giữ nguyên số dư. |
+| `BE-04` | P2 | Cập nhật tier đồng thời có thể làm sai/tụt hạng (+ chính sách tier `inactive` & trùng `minLifetimePoints`) | `pass-2` (`F10`) | **DONE (13/12/2026)** | `loyalty.service.ts`, `MembershipTier.ts`, `order.service.ts` · Nâng hạng cùng transaction ghi điểm. Hai điều chỉnh đồng thời đạt GOLD. Hạng inactive giữ ngưỡng, không cấp ưu đãi. Trùng ngưỡng trả 409. |
+| `BE-05` | P2 | Sai số floating-point khi tính hệ số điểm thưởng (`Math.floor(100 * 1.15) === 114`) | `pass-2` (`F11`) | **DONE (13/12/2026)** | `loyalty.service.ts` · Làm tròn tích đến 4 chữ số thập phân trước khi lấy phần nguyên. Kiểm tra 100 × 1.15 = 115 và 101 × 1.15 → 116. |
+
+**Kiểm chứng Batch 2A ngày 13/12/2026** — PASS `npm run typecheck`, `npm run lint`, `npm run test -w @drdo/api` (232/232, MongoDB 7.0.50, replica set đơn nút riêng). Bằng chứng trong `withMongoTransaction.test.ts`, `loyalty.test.ts`, `promotions.test.ts`, `orderTotals.test.ts` và `orderLookupCancel.test.ts`. Đã chạy thử bước khởi động MongoDB của CI bằng Docker local và xác nhận PRIMARY. Chưa chạy GitHub Actions hoặc E2E. Khi triển khai, kiểm tra dữ liệu trùng trước khi tạo unique index mới.
 
 ### Batch 2B — Backend Checkout, Inventory & Cart Concurrency (Pass 2)
 
