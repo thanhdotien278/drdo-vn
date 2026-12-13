@@ -209,19 +209,24 @@ export async function updateAdminBanner(
     }
   }
 
+  const previousUrl = banner.imageUrl;
   if (file) {
-    const previousUrl = banner.imageUrl;
     banner.imageUrl = await persistBannerImage(file);
     previousValue.imageUrl = previousUrl;
     nextValue.imageUrl = banner.imageUrl;
-    await storageService.removeImage('banners', previousUrl);
   }
 
   if (Object.keys(nextValue).length === 0) {
     return toAdminBannerDto(banner);
   }
 
-  await banner.save();
+  try {
+    await banner.save();
+  } catch (err) {
+    if (file) await storageService.removeImage('banners', banner.imageUrl);
+    throw err;
+  }
+  if (file) await storageService.removeImage('banners', previousUrl);
 
   const prevRest = { ...previousValue };
   const nextRest = { ...nextValue };

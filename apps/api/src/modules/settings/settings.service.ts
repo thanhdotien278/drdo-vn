@@ -71,7 +71,7 @@ const updateSettingsSchema = z
     shipping: z
       .object({
         defaultFee: z.coerce.number().int().min(0).max(5_000_000).optional(),
-        freeShippingThreshold: z.union([z.coerce.number().int().min(0).max(100_000_000), z.null()]).optional(),
+        freeShippingThreshold: z.coerce.number().int().min(0).max(100_000_000).nullable().optional(),
       })
       .optional(),
     telegram: z

@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express';
+import { Router } from 'express';
 import { env } from '../../config/env.js';
 import { BrandModel } from '../../models/Brand.js';
 import { CategoryModel } from '../../models/Category.js';
@@ -19,16 +19,7 @@ function escapeXmlOrHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function resolveOrigin(req: Request): string {
-  const rawHost = req.get('x-forwarded-host') || req.get('host');
-  const host = rawHost ? rawHost.split(',')[0].trim() : '';
-  if (host) {
-    const protoHeader = req.get('x-forwarded-proto');
-    const proto = protoHeader ? protoHeader.split(',')[0].trim() : req.protocol || 'http';
-    return `${proto}://${host}`;
-  }
-  return env.appUrl.replace(/\/+$/, '');
-}
+const origin = env.publicOrigin;
 
 function toAbsoluteUrl(origin: string, pathOrUrl: string): string {
   if (/^https?:\/\//i.test(pathOrUrl)) {
@@ -40,8 +31,7 @@ function toAbsoluteUrl(origin: string, pathOrUrl: string): string {
 
 export const seoRouter = Router();
 
-seoRouter.get('/robots.txt', (req, res) => {
-  const origin = resolveOrigin(req);
+seoRouter.get('/robots.txt', (_req, res) => {
   const content = [
     'User-agent: *',
     'Allow: /',
@@ -56,9 +46,8 @@ seoRouter.get('/robots.txt', (req, res) => {
   res.status(200).send(content);
 });
 
-seoRouter.get('/sitemap.xml', async (req, res, next) => {
+seoRouter.get('/sitemap.xml', async (_req, res, next) => {
   try {
-    const origin = resolveOrigin(req);
     const [categories, brands, products] = await Promise.all([
       CategoryModel.find({ isActive: true, isDeleted: false }).select('slug updatedAt').lean().exec(),
       BrandModel.find({ isActive: true, isDeleted: false }).select('slug updatedAt').lean().exec(),
@@ -125,7 +114,6 @@ seoRouter.get('/products/:slug', async (req, res, next) => {
       return;
     }
 
-    const origin = resolveOrigin(req);
     const title = `${product.name} — DRDO`;
     const rawDescription =
       product.shortDescription?.trim() ||

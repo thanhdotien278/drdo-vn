@@ -70,7 +70,7 @@ async function resolveBrandIds(slugs: string[]): Promise<string[]> {
 
 async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<Product>> {
   const filter: FilterQuery<Product> = { ...VISIBLE };
-  const andConditions: FilterQuery<Product>[] = [];
+  const variant: Record<string, unknown> = { isActive: true };
 
   if (query.q) {
     const keyword = new RegExp(escapeRegex(query.q), 'i');
@@ -99,7 +99,8 @@ async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<
   if (query.skinTypes?.length) {
     const expanded = new Set<string>();
     for (const term of query.skinTypes) {
-      for (const alias of SKIN_TYPE_ALIASES[term] ?? [term]) {
+      const aliases = Object.hasOwn(SKIN_TYPE_ALIASES, term) ? SKIN_TYPE_ALIASES[term] : [term];
+      for (const alias of aliases) {
         expanded.add(alias);
       }
     }
@@ -111,21 +112,18 @@ async function buildProductFilter(query: ProductListQuery): Promise<FilterQuery<
     const price: Record<string, number> = {};
     if (query.minPrice !== undefined) price.$gte = query.minPrice;
     if (query.maxPrice !== undefined) price.$lte = query.maxPrice;
-    andConditions.push({ variants: { $elemMatch: { isActive: true, effectivePrice: price } } });
+    variant.effectivePrice = price;
   }
 
   const effectiveAvailability =
     query.inStock === 'true' ? 'in_stock' : query.inStock === 'false' ? 'out_of_stock' : query.availability;
 
   if (effectiveAvailability === 'in_stock') {
-    andConditions.push({ variants: { $elemMatch: { isActive: true, availableStock: { $gt: 0 } } } });
+    variant.availableStock = { $gt: 0 };
   } else if (effectiveAvailability === 'out_of_stock') {
-    andConditions.push({ variants: { $not: { $elemMatch: { isActive: true, availableStock: { $gt: 0 } } } } });
+    filter.$nor = [{ variants: { $elemMatch: { isActive: true, availableStock: { $gt: 0 } } } }];
   }
-
-  if (andConditions.length > 0) {
-    filter.$and = andConditions;
-  }
+  filter.variants = { $elemMatch: variant };
 
   return filter;
 }

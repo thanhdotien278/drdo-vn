@@ -111,14 +111,16 @@ async function assertBrand(id: string, session: ClientSession): Promise<void> {
 }
 
 async function assertUniqueSlug(slug: string, session: ClientSession, excludeId?: string): Promise<void> {
+  if (slug === 'featured') {
+    throw new ApiError(400, 'RESERVED_SLUG', 'Slug "featured" dành riêng cho danh sách sản phẩm nổi bật');
+  }
   const taken = await ProductModel.exists({ slug, ...(excludeId ? { _id: { $ne: excludeId } } : {}) }).session(session);
   if (taken) {
     throw new ApiError(409, 'SLUG_TAKEN', 'Slug đã được sử dụng');
   }
 }
 
-async function assertUniqueSku(skus: string | string[], session: ClientSession, excludeId?: string): Promise<void> {
-  const list = Array.isArray(skus) ? skus : [skus];
+async function assertUniqueSku(list: string[], session: ClientSession, excludeId?: string): Promise<void> {
   if (list.length === 0) return;
 
   const seen = new Set<string>();
@@ -325,6 +327,9 @@ async function updateProduct(
 
   for (const field of UPDATABLE_FIELDS) {
     if (data[field] === undefined) continue;
+    if (product.variants.length > 1 && (field === 'price' || field === 'salePrice' || field === 'stockOnHand')) {
+      continue;
+    }
     const next = data[field];
     const prev = product[field];
     if (JSON.stringify(prev) !== JSON.stringify(next)) {
@@ -406,7 +411,8 @@ async function updateProduct(
     if (data.sku !== undefined) {
       const sku = data.sku.toUpperCase();
       if (sku !== product.sku) {
-        await assertUniqueSku(sku, session, String(product._id));
+        const skus = [sku, ...product.variants.slice(1).map(variant => variant.sku)];
+        await assertUniqueSku(skus, session, String(product._id));
         previousValue.sku = product.sku;
         nextValue.sku = sku;
         product.sku = sku;
@@ -415,13 +421,13 @@ async function updateProduct(
         }
       }
     }
-    if (product.variants?.[0]) {
+    if (product.variants.length === 1) {
       if (data.price !== undefined) product.variants[0].price = data.price;
       if (data.salePrice !== undefined) product.variants[0].salePrice = data.salePrice ?? null;
       if (data.stockOnHand !== undefined) product.variants[0].stockOnHand = data.stockOnHand;
-      if (data.lowStockThreshold !== undefined) {
-        product.variants[0].lowStockThreshold = data.lowStockThreshold;
-      }
+    }
+    if (product.variants[0] && data.lowStockThreshold !== undefined) {
+      product.variants[0].lowStockThreshold = data.lowStockThreshold;
     }
   }
   if (data.category !== undefined && String(product.category?._id ?? product.category) !== data.category) {

@@ -4,6 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 
 process.env.NODE_ENV = 'test';
+const origin = 'https://shop.example.test';
+process.env.APP_URL = origin + '/';
+const forwarded = { 'X-Forwarded-Host': 'untrusted.example', 'X-Forwarded-Proto': 'http' };
 const TEST_MONGO_URI =
   process.env.MONGODB_TEST_URI_SEO ?? 'mongodb://127.0.0.1:27017/drdo_vn_test_seo';
 
@@ -156,7 +159,7 @@ after(async () => {
 });
 
 test('GET /robots.txt returns valid robots directives and sitemap URL', async () => {
-  const res = await fetch(`${baseUrl}/robots.txt`);
+  const res = await fetch(`${baseUrl}/robots.txt`, { headers: forwarded });
   assert.equal(res.status, 200);
   const contentType = res.headers.get('content-type') ?? '';
   assert.match(contentType, /^text\/plain/i);
@@ -166,11 +169,11 @@ test('GET /robots.txt returns valid robots directives and sitemap URL', async ()
   assert.match(body, /Disallow:\s*\/admin\//);
   assert.match(body, /Disallow:\s*\/account\//);
   assert.match(body, /Disallow:\s*\/checkout/);
-  assert.match(body, /Sitemap:\s*http:\/\/127\.0\.0\.1:\d+\/sitemap\.xml/);
+  assert.ok(body.includes(`Sitemap: ${origin}/sitemap.xml`));
 });
 
 test('GET /sitemap.xml returns valid XML with active categories/brands and VISIBLE products only', async () => {
-  const res = await fetch(`${baseUrl}/sitemap.xml`);
+  const res = await fetch(`${baseUrl}/sitemap.xml`, { headers: forwarded });
   assert.equal(res.status, 200);
   const contentType = res.headers.get('content-type') ?? '';
   assert.match(contentType, /^application\/xml/i);
@@ -180,11 +183,11 @@ test('GET /sitemap.xml returns valid XML with active categories/brands and VISIB
   assert.match(xml, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 
   // Included
-  assert.ok(xml.includes(`<loc>${baseUrl}/</loc>`));
-  assert.ok(xml.includes(`<loc>${baseUrl}/products</loc>`));
-  assert.ok(xml.includes(`<loc>${baseUrl}/products?category=sua-rua-mat</loc>`));
-  assert.ok(xml.includes(`<loc>${baseUrl}/products?brand=la-roche-posay</loc>`));
-  assert.ok(xml.includes(`<loc>${baseUrl}/products/gel-rua-mat-effaclar</loc>`));
+  assert.ok(xml.includes(`<loc>${origin}/</loc>`));
+  assert.ok(xml.includes(`<loc>${origin}/products</loc>`));
+  assert.ok(xml.includes(`<loc>${origin}/products?category=sua-rua-mat</loc>`));
+  assert.ok(xml.includes(`<loc>${origin}/products?brand=la-roche-posay</loc>`));
+  assert.ok(xml.includes(`<loc>${origin}/products/gel-rua-mat-effaclar</loc>`));
   assert.match(xml, /<lastmod>\d{4}-\d{2}-\d{2}T/);
 
   // Excluded
@@ -198,7 +201,7 @@ test('GET /sitemap.xml returns valid XML with active categories/brands and VISIB
 test('GET /products/:slug injects escaped OG HTML for Facebook and Zalo bots', async () => {
   for (const ua of ['facebookexternalhit/1.1', 'Zalo']) {
     const res = await fetch(`${baseUrl}/products/gel-rua-mat-effaclar`, {
-      headers: { 'User-Agent': ua },
+      headers: { ...forwarded, 'User-Agent': ua },
     });
     assert.equal(res.status, 200);
     const contentType = res.headers.get('content-type') ?? '';
@@ -209,10 +212,10 @@ test('GET /products/:slug injects escaped OG HTML for Facebook and Zalo bots', a
     assert.match(html, /<meta name="description" content="Làm sạch &lt;script&gt;alert\(1\)&lt;\/script&gt; dịu nhẹ &amp; an toàn" \/>/);
     assert.match(html, /<meta property="og:title" content="Gel rửa mặt &quot;Effaclar&quot; &amp; &lt;Chăm sóc&gt; — DRDO" \/>/);
     assert.match(html, /<meta property="og:description" content="Làm sạch &lt;script&gt;alert\(1\)&lt;\/script&gt; dịu nhẹ &amp; an toàn" \/>/);
-    assert.ok(html.includes(`<meta property="og:image" content="${baseUrl}/images/products/effaclar.webp" />`));
-    assert.ok(html.includes(`<meta property="og:url" content="${baseUrl}/products/gel-rua-mat-effaclar" />`));
+    assert.ok(html.includes(`<meta property="og:image" content="${origin}/images/products/effaclar.webp" />`));
+    assert.ok(html.includes(`<meta property="og:url" content="${origin}/products/gel-rua-mat-effaclar" />`));
     assert.ok(html.includes('<meta property="og:type" content="product" />'));
-    assert.ok(html.includes(`<link rel="canonical" href="${baseUrl}/products/gel-rua-mat-effaclar" />`));
+    assert.ok(html.includes(`<link rel="canonical" href="${origin}/products/gel-rua-mat-effaclar" />`));
     assert.ok(!html.includes('<script>alert(1)</script>'));
   }
 });

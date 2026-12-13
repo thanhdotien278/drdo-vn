@@ -25,6 +25,12 @@ export function resolveJwtSecret(nodeEnv: string, rawSecret: string | undefined)
 
 const nodeEnv = process.env.NODE_ENV ?? 'development';
 
+const appUrl = process.env.APP_URL ?? 'http://localhost:5173';
+const publicUrl = new URL(appUrl);
+if (!['http:', 'https:'].includes(publicUrl.protocol)) {
+  throw new Error('[env] APP_URL must use HTTP or HTTPS');
+}
+
 export const env = {
   nodeEnv,
   port: positiveNumber(process.env.PORT, 4005),
@@ -35,7 +41,8 @@ export const env = {
   refreshTokenTtlDays: positiveNumber(process.env.REFRESH_TOKEN_TTL_DAYS, 30),
   passwordResetTtlMinutes: positiveNumber(process.env.PASSWORD_RESET_TTL_MINUTES, 20),
   cookieSecure: process.env.COOKIE_SECURE === 'true' || nodeEnv === 'production',
-  appUrl: process.env.APP_URL ?? 'http://localhost:5173',
+  appUrl,
+  publicOrigin: publicUrl.origin,
   resendApiKey: process.env.RESEND_API_KEY ?? '',
   mailFrom: process.env.MAIL_FROM ?? 'DrDo.vn <no-reply@drdo.vn>',
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
