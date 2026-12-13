@@ -1,4 +1,4 @@
-# Hướng dẫn Triển khai Production & Quy trình Backup/Restore (DrDo.vn)
+# Hướng dẫn Triển khai Production (DrDo.vn)
 
 Tài liệu chuẩn hóa hạ tầng production cho DrDo.vn trên **DigitalOcean Droplet + Nginx + Certbot + PM2 + MongoDB Atlas**, đáp ứng Story `6.5` (`NFR-05`).
 
@@ -88,46 +88,7 @@ sudo nginx -t && sudo systemctl start nginx && sudo systemctl reload nginx
 
 ---
 
-## 5. Quy trình Backup & Restore Định kỳ
-
-### 5.1 Script tự động
-- **Backup**: [`scripts/backup.sh`](../scripts/backup.sh)
-  - Sao lưu MongoDB Atlas bằng `mongodump --gzip --archive`.
-  - Nén `/uploads/products` và `/uploads/banners` thành `uploads.tar.gz`.
-  - Tạo `SHA256SUMS` kiểm toàn vẹn và tự dọn bản sao lưu cũ hơn `RETENTION_DAYS` (mặc định 14 ngày).
-- **Restore**: [`scripts/restore.sh`](../scripts/restore.sh)
-  - Kiểm tra `SHA256SUMS` trước khi khôi phục.
-  - Chạy `mongorestore --gzip --drop --archive` và giải nén `uploads.tar.gz` vào `UPLOADS_DIR`.
-  - Hỗ trợ `HEALTHCHECK_URL` kiểm tra `GET /health` trả `200` ngay sau khôi phục.
-
-### 5.2 Lịch trình Cron đề xuất (chạy 02:00 UTC hàng ngày)
-
-Lưu credentials vào file env riêng với quyền `chmod 600 /etc/drdovn-backup.env` (không đặt trực tiếp `MONGODB_URI` trong crontab):
-
-```cron
-0 2 * * * . /etc/drdovn-backup.env && /var/www/drdovn/scripts/backup.sh >> /var/log/drdovn-backup.log 2>&1
-```
-
-### 5.3 Diễn tập Restore & Kiểm chứng
-
-> **Lưu ý an toàn:** Khi diễn tập trên cùng MongoDB cluster, bắt buộc truyền `SOURCE_DB` và `TARGET_DB` (ví dụ `SOURCE_DB=drdo TARGET_DB=drdo_restore_drill`) để `--nsFrom`/`--nsTo` không ghi đè database production.
-
-1. Chạy backup thử:
-   ```bash
-   MONGODB_URI="<source_uri>" UPLOADS_DIR="./apps/api/uploads" BACKUP_ROOT="/tmp/drdo-backup-drill" ./scripts/backup.sh
-   ```
-2. Khôi phục sang môi trường test/staging và kiểm tra `/health`:
-   ```bash
-   MONGODB_URI="<staging_uri>" SOURCE_DB="drdo" TARGET_DB="drdo_restore_drill" UPLOADS_DIR="/tmp/drdo-uploads-restore" HEALTHCHECK_URL="http://127.0.0.1:4005/health" ./scripts/restore.sh /tmp/drdo-backup-drill/<timestamp>
-   ```
-3. Xác minh:
-   - `SHA256SUMS` báo `OK` cho cả `mongodb.archive.gz` và `uploads.tar.gz`.
-   - Thư mục `products/` và `banners/` khôi phục đầy đủ file `.webp`.
-   - `GET /health` trả `200 {"status":"ok"}` và ảnh sản phẩm/banner trên `/uploads/...` hiển thị bình thường.
-
----
-
-## 6. Checklist Go-Live
+## 5. Checklist Go-Live
 
 - [ ] Trước khi khởi động bản mới trên DB đã có dữ liệu, chạy `MONGODB_URI="<atlas_uri>" npm run check:indexes` (chỉ đọc, `autoIndex: false`) và đảm bảo trả `PASS (0 conflicts)` cho 5 unique index mới (`Address.one_default_per_user`, `LoyaltyLedgerEntry.redemption_per_order`, `MembershipTier.minLifetimePoints`, `Order.idempotencyKey`, `CouponCustomerUsage.coupon_user`).
 - [ ] `NODE_ENV=production`, `JWT_SECRET` mạnh (`>= 32` ký tự), `COOKIE_SECURE=true`.
@@ -136,4 +97,3 @@ Lưu credentials vào file env riêng với quyền `chmod 600 /etc/drdovn-backu
 - [ ] `RESEND_API_KEY` & `MAIL_FROM` đã xác minh DNS (SPF/DKIM).
 - [ ] Nginx cấu hình HTTPS Certbot hợp lệ, `sudo nginx -t && sudo systemctl reload nginx` PASS; xác minh `GET https://drdo.vn/health`, `/robots.txt`, `/sitemap.xml` trả đúng domain `https://drdo.vn` và thử tải lên lô 3 ảnh sản phẩm (`> 10 MiB` tổng dung lượng) tại `/admin/products` để kiểm chứng mức `client_max_body_size 32m`.
 - [ ] `pm2 start ecosystem.config.cjs --env production` online, `pm2 reload` hoạt động không lỗi.
-- [ ] Cron `scripts/backup.sh` đã cài đặt và đã diễn tập `scripts/restore.sh` thành công.
