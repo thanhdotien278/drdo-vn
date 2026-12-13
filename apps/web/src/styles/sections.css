@@ -3398,7 +3398,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 16px 10px 14px;
+  padding: 16px 10px;
   margin-bottom: 8px;
   border-radius: var(--radius-sm);
   background: #17261a url('/brand/ui-kit/sidebar-silk.webp') center / cover no-repeat;
@@ -3433,20 +3433,6 @@
   font-weight: 600;
   letter-spacing: 0.2em;
   color: #faf9f4;
-}
-
-.admin-brand-lockup__divider {
-  position: relative;
-  width: 116px;
-  height: auto;
-  margin-top: 3px;
-}
-
-.admin-brand-lockup__theme {
-  position: relative;
-  margin-top: 2px;
-  font-size: 11px;
-  color: #dce5d5;
 }
 
 }

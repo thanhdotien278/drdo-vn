@@ -20,7 +20,6 @@ const BRAND_ASSETS = [
   '/brand/proposals/01-botanical-editorial/logo-dark.png',
   '/brand/proposals/01-botanical-editorial/logo-mark.png',
   '/brand/ui-kit/logo-halo.svg',
-  '/brand/ui-kit/botanical-divider.svg',
   '/brand/ui-kit/sidebar-silk.webp',
 ];
 
@@ -292,9 +291,11 @@ test.describe('All Pages & Brand Assets Smoke Across All User Roles', () => {
     }
 
     if (!isMobile) {
-      await page.goto('/admin', { waitUntil: 'domcontentloaded' });
+      await page.goto('/admin', { waitUntil: 'networkidle' });
       const lockup = page.locator('.admin-brand-lockup');
       await expect(lockup).toBeVisible();
+      await expect(lockup).not.toContainText(/Botanical Editorial/i);
+      await expect(page.locator('#main-content')).not.toContainText(/Botanical Editorial/i);
       const lockupLoaded = await lockup.evaluate((el) =>
         Array.from(el.querySelectorAll('img')).every((img) => img.complete && img.naturalWidth > 0),
       );

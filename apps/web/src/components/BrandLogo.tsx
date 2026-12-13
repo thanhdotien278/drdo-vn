@@ -17,7 +17,7 @@ export function BrandLogo({ surface = 'light', size = 'header' }: BrandLogoProps
       <img
         className={`logo__img logo__img--${size}`}
         src={src}
-        alt="DRDO.vn — Botanical Editorial"
+        alt="DRDO.vn"
         width={2172}
         height={724}
       />
@@ -27,17 +27,10 @@ export function BrandLogo({ surface = 'light', size = 'header' }: BrandLogoProps
 
 export function AdminBrandLockup() {
   return (
-    <div className="admin-brand-lockup" aria-label="DRDO.vn — Botanical Editorial">
+    <div className="admin-brand-lockup" aria-label="DRDO.vn">
       <img className="admin-brand-lockup__halo" src="/brand/ui-kit/logo-halo.svg" alt="" aria-hidden="true" />
       <img className="admin-brand-lockup__mark" src={BRAND_LOGO_MARK} alt="" aria-hidden="true" />
       <span className="admin-brand-lockup__domain">DRDO.VN</span>
-      <img
-        className="admin-brand-lockup__divider"
-        src="/brand/ui-kit/botanical-divider.svg"
-        alt=""
-        aria-hidden="true"
-      />
-      <span className="admin-brand-lockup__theme">Botanical Editorial</span>
     </div>
   );
 }
