@@ -24,7 +24,7 @@ export function createReview(
 
 export function updateReview(
   reviewId: string,
-  body: { rating?: number; comment?: string },
+  body: { revision: number; rating?: number; comment?: string },
 ): Promise<{ data: Review }> {
   return apiRequest<Review>('PATCH', `/reviews/${encodeURIComponent(reviewId)}`, { body });
 }
@@ -54,12 +54,13 @@ export function staffReviewsApi(area: StaffArea) {
     setStatus(
       reviewId: string,
       status: 'approved' | 'rejected',
+      revision: number,
       note?: string,
     ): Promise<{ data: StaffReview }> {
       return apiRequest<StaffReview>(
         'PATCH',
         `${base}/${encodeURIComponent(reviewId)}/status`,
-        { body: { status, ...(note ? { note } : {}) } },
+        { body: { status, revision, ...(note ? { note } : {}) } },
       );
     },
 

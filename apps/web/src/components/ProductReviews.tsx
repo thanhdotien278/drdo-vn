@@ -221,7 +221,7 @@ export function ProductReviews({
               initial={myReview}
               submitting={submitting}
               onSubmit={(rating, comment) =>
-                void run(() => updateReview(myReview.id, { rating, comment }), myReview.status === 'approved')
+                void run(() => updateReview(myReview.id, { revision: myReview.revision, rating, comment }), myReview.status === 'approved')
               }
               onCancel={() => {
                 setEditing(false);

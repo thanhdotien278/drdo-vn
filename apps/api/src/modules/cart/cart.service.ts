@@ -21,15 +21,15 @@ const updateItemSchema = z.object({
 });
 
 /** Story 3.1 — the customer's single persistent cart, created lazily. */
-export async function getOrCreateCart(userId: string): Promise<CartDocument> {
+export async function getOrCreateCart(userId: string, session: ClientSession | null = null): Promise<CartDocument> {
   try {
     return await CartModel.findOneAndUpdate(
       { userId },
       { $setOnInsert: { userId } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, new: true, setDefaultsOnInsert: true, session },
     ).exec();
   } catch (error) {
-    if ((error as { code?: number }).code !== 11000) throw error;
+    if (session || (error as { code?: number }).code !== 11000) throw error;
     return CartModel.findOne({ userId }).orFail();
   }
 }
@@ -78,10 +78,10 @@ function assertWithinStock(product: ProductDocument, variant: ProductVariant, qt
   }
 }
 
-async function buildCartDto(cart: CartDocument): Promise<CartDto> {
-  const items = await CartItemModel.find({ cartId: cart._id }).sort({ addedAt: 1 }).exec();
+async function buildCartDto(cart: CartDocument, session: ClientSession | null = null): Promise<CartDto> {
+  const items = await CartItemModel.find({ cartId: cart._id }).sort({ addedAt: 1 }).session(session);
   const productIds = items.map((item) => item.productId);
-  const products = await ProductModel.find({ _id: { $in: productIds } }).exec();
+  const products = await ProductModel.find({ _id: { $in: productIds } }).session(session);
   const productById = new Map(products.map((product) => [String(product._id), product]));
   return toCartDto(
     String(cart._id),
@@ -108,14 +108,14 @@ export async function loadCartItems(
  * Price is snapshotted server-side; quantity is validated against the live
  * available stock (`stockOnHand - stockReserved`).
  */
-export async function addCartItem(userId: string, input: unknown): Promise<CartDto> {
+export async function addCartItem(userId: string, input: unknown, session: ClientSession | null = null): Promise<CartDto> {
   const data = parseInput(addItemSchema, input);
   if (!Types.ObjectId.isValid(data.productId)) {
     throw ApiError.badRequest('Sản phẩm không hợp lệ');
   }
 
-  const cart = await getOrCreateCart(userId);
-  const product = purchasableProduct(await ProductModel.findById(data.productId).exec());
+  const cart = await getOrCreateCart(userId, session);
+  const product = purchasableProduct(await ProductModel.findById(data.productId).session(session));
   const variant = resolveVariant(product, data.variantId);
 
   const key = { cartId: cart._id, productId: product._id, variantId: variant._id };
@@ -134,10 +134,18 @@ export async function addCartItem(userId: string, input: unknown): Promise<CartD
         addedAt: { $ifNull: ['$addedAt', '$$NOW'] },
       } }]
     : { $inc: { qty: data.qty }, $set: { unitPriceSnapshot } };
+  // Duplicate-key errors abort a transaction. Check the guard before upsert
+  // while the cart write above serializes moves for this user.
+  if (session) {
+    const item = await CartItemModel.findOne(key).session(session);
+    const qty = (item?.qty ?? 0) + data.qty;
+    if (qty > MAX_QTY_PER_ITEM) throw ApiError.badRequest('Số lượng tối đa là 999');
+    if (!clamp) assertWithinStock(product, variant, qty);
+  }
   try {
-    await CartItemModel.updateOne(filter, update, { upsert: true });
+    await CartItemModel.updateOne(filter, update, { upsert: true, session: session ?? undefined });
   } catch (error) {
-    if ((error as { code?: number }).code !== 11000) throw error;
+    if (session || (error as { code?: number }).code !== 11000) throw error;
     const retry = await CartItemModel.updateOne(filter, update);
     if (!retry.matchedCount) {
       const item = await CartItemModel.findOne(key);
@@ -150,7 +158,7 @@ export async function addCartItem(userId: string, input: unknown): Promise<CartD
     }
   }
 
-  return buildCartDto(cart);
+  return buildCartDto(cart, session);
 }
 
 export async function updateCartItem(

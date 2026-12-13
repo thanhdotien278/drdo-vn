@@ -45,6 +45,7 @@ export interface WishlistItem {
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';
 
 export interface Review {
+  revision: number;
   id: string;
   productId: string;
   rating: number;

@@ -1,6 +1,8 @@
-import { Types } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { AddressModel, type AddressDocument } from '../../models/Address.js';
+import { UserModel } from '../../models/User.js';
 import { ApiError } from '../../utils/apiError.js';
 import { parseInput } from '../../utils/validate.js';
 import { toAddressDto, type AddressDto } from './address.dto.js';
@@ -24,40 +26,31 @@ export async function listAddresses(userId: string): Promise<AddressDto[]> {
   return addresses.map(toAddressDto);
 }
 
-async function findOwned(userId: string, addressId: string): Promise<AddressDocument> {
-  if (!Types.ObjectId.isValid(addressId)) {
-    throw ApiError.notFound('Không tìm thấy địa chỉ');
-  }
-  const address = await AddressModel.findOne({ _id: addressId, userId }).exec();
-  if (!address) {
-    throw ApiError.notFound('Không tìm thấy địa chỉ');
-  }
-  return address;
+// Serialize even the first two inserts, when there is no address to lock yet.
+function changeAddresses<T>(userId: string, work: (session: ClientSession) => Promise<T>) {
+  return withMongoTransaction(async (session) => {
+    await UserModel.updateOne({ _id: userId }, { $inc: { __v: 1 } }, { session, timestamps: false });
+    return work(session);
+  });
 }
 
-async function clearDefaults(userId: string): Promise<void> {
-  await AddressModel.updateMany({ userId, isDefault: true }, { $set: { isDefault: false } }).exec();
+async function clearDefaults(userId: string, target: Types.ObjectId, session: ClientSession) {
+  await AddressModel.updateMany(
+    { userId, _id: { $ne: target }, isDefault: true },
+    { $set: { isDefault: false } },
+    { session },
+  );
 }
 
 export async function createAddress(userId: string, input: unknown): Promise<AddressDto> {
   const data = parseInput(addressBodySchema, input);
-  const existingCount = await AddressModel.countDocuments({ userId }).exec();
-  const makeDefault = data.isDefault === true || existingCount === 0;
-  if (makeDefault) {
-    await clearDefaults(userId);
-  }
-  const address = await AddressModel.create({
-    userId,
-    fullName: data.fullName,
-    phone: data.phone,
-    line1: data.line1,
-    line2: data.line2,
-    ward: data.ward,
-    district: data.district,
-    province: data.province,
-    isDefault: makeDefault,
+  return changeAddresses(userId, async (session) => {
+    const isDefault = data.isDefault === true || !(await AddressModel.exists({ userId }).session(session));
+    const address = new AddressModel({ ...data, userId, isDefault });
+    if (isDefault) await clearDefaults(userId, address._id, session);
+    await address.save({ session });
+    return toAddressDto(address);
   });
-  return toAddressDto(address);
 }
 
 export async function updateAddress(
@@ -65,53 +58,42 @@ export async function updateAddress(
   addressId: string,
   input: unknown,
 ): Promise<AddressDto> {
-  const data = parseInput(addressBodySchema.partial(), input);
-  const address = await findOwned(userId, addressId);
+  const { isDefault, ...fields } = parseInput(addressBodySchema.partial(), input);
+  if (!Types.ObjectId.isValid(addressId)) throw ApiError.notFound('Không tìm thấy địa chỉ');
+  return changeAddresses(userId, async (session) => {
+    const address = await AddressModel.findOne({ _id: addressId, userId }).session(session);
+    if (!address) throw ApiError.notFound('Không tìm thấy địa chỉ');
 
-  if (data.isDefault === true) {
-    await clearDefaults(userId);
-    address.isDefault = true;
-  } else if (data.isDefault === false && address.isDefault) {
-    const next = await AddressModel.findOne({ userId, _id: { $ne: address._id } })
-      .sort({ createdAt: 1 })
-      .exec();
+    let next: AddressDocument | null = null;
+    if (isDefault === true) {
+      await clearDefaults(userId, address._id, session);
+      address.isDefault = true;
+    } else if (isDefault === false && address.isDefault) {
+      next = await AddressModel.findOne({ userId, _id: { $ne: address._id } })
+        .sort({ createdAt: 1 }).session(session);
+      if (next) address.isDefault = false;
+    }
+    address.set(fields);
+    await address.save({ session });
     if (next) {
       next.isDefault = true;
-      await next.save();
-      address.isDefault = false;
+      await next.save({ session });
     }
-  }
-
-  for (const field of ['fullName', 'phone', 'line1', 'line2', 'ward', 'district', 'province'] as const) {
-    if (data[field] !== undefined) {
-      address[field] = data[field];
-    }
-  }
-  await address.save();
-  return toAddressDto(address);
+    return toAddressDto(address);
+  });
 }
 
 export async function deleteAddress(userId: string, addressId: string): Promise<void> {
-  if (!Types.ObjectId.isValid(addressId)) {
-    throw ApiError.notFound('Không tìm thấy địa chỉ');
-  }
-  const address = await AddressModel.findOneAndDelete({ _id: addressId, userId }).exec();
-  if (!address) {
-    throw ApiError.notFound('Không tìm thấy địa chỉ');
-  }
-  if (address.isDefault) {
-    const next = await AddressModel.findOne({ userId }).sort({ createdAt: 1 }).exec();
-    if (next) {
-      next.isDefault = true;
-      await next.save();
+  if (!Types.ObjectId.isValid(addressId)) throw ApiError.notFound('Không tìm thấy địa chỉ');
+  await changeAddresses(userId, async (session) => {
+    const address = await AddressModel.findOneAndDelete({ _id: addressId, userId }, { session });
+    if (!address) throw ApiError.notFound('Không tìm thấy địa chỉ');
+    if (address.isDefault) {
+      await AddressModel.findOneAndUpdate({ userId }, { isDefault: true }, { sort: { createdAt: 1 }, session });
     }
-  }
+  });
 }
 
 export async function setDefaultAddress(userId: string, addressId: string): Promise<AddressDto> {
-  const address = await findOwned(userId, addressId);
-  await clearDefaults(userId);
-  address.isDefault = true;
-  await address.save();
-  return toAddressDto(address);
+  return updateAddress(userId, addressId, { isDefault: true });
 }

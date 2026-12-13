@@ -104,6 +104,11 @@ productSchema.pre('validate', function syncDerivedFields(next) {
     if (this.isModified('lowStockThreshold')) first.lowStockThreshold = this.lowStockThreshold;
   }
 
+  const ids = new Set(this.variants.map((variant) => String(variant._id)));
+  if (ids.size !== this.variants.length) {
+    this.invalidate('variants', 'ID biến thể bị trùng');
+  }
+
   for (const variant of this.variants) {
     variant.salePrice = typeof variant.salePrice === 'number' ? variant.salePrice : null;
     variant.effectivePrice = computeEffectivePrice(variant.price ?? 0, variant.salePrice);

@@ -1,12 +1,10 @@
-import { Types } from 'mongoose';
 import { z } from 'zod';
 import { REVIEW_STATUSES, ReviewModel, type ReviewStatus } from '../../models/Review.js';
-import { ApiError } from '../../utils/apiError.js';
 import { buildPageMeta, paginationQuerySchema, skipForPage, type PageMeta } from '../../utils/pagination.js';
 import { parseInput } from '../../utils/validate.js';
 import { recordAudit } from '../audit/audit.service.js';
 import type { StaffActor } from '../orders/orderManagement.service.js';
-import { recomputeProductRating } from './review.service.js';
+import { changeReview, recomputeProductRating } from './review.service.js';
 import { toStaffReviewDto, type StaffReviewDto } from './review.dto.js';
 
 /**
@@ -22,20 +20,10 @@ const staffReviewListQuerySchema = paginationQuerySchema.extend({
 
 const moderationSchema = z.object({
   status: z.enum(['approved', 'rejected']),
+  revision: z.number().int().nonnegative(),
   reason: z.string().trim().max(500).optional(),
   note: z.string().trim().max(500).optional(),
 });
-
-async function findReview(id: string) {
-  if (!Types.ObjectId.isValid(id)) {
-    throw ApiError.notFound('Không tìm thấy đánh giá');
-  }
-  const review = await ReviewModel.findById(id).populate('userId', 'fullName email').populate('productId', 'name slug').exec();
-  if (!review) {
-    throw ApiError.notFound('Không tìm thấy đánh giá');
-  }
-  return review;
-}
 
 /** Moderation queue — defaults to pending reviews, newest first. */
 export async function listReviewsForStaff(
@@ -74,32 +62,35 @@ export async function setReviewStatus(
 ): Promise<StaffReviewDto> {
   const data = parseInput(moderationSchema, input);
   const note = data.reason ?? data.note ?? '';
-  const review = await findReview(reviewId);
 
-  const fromStatus: ReviewStatus = review.status;
-  const toStatus = data.status;
-  if (fromStatus === toStatus) {
+  return changeReview(reviewId, null, data.revision, async (review, session) => {
+    await review.populate({ path: 'userId', select: 'fullName email', options: { session } });
+    await review.populate({ path: 'productId', select: 'name slug', options: { session } });
+    const fromStatus: ReviewStatus = review.status;
+    const toStatus = data.status;
+    if (fromStatus === toStatus) {
+      return toStaffReviewDto(review);
+    }
+
+    review.status = toStatus;
+    await review.save({ session });
+
+    await recordAudit({
+      actor,
+      action: 'review.status_change',
+      entityType: 'review',
+      entityId: review._id,
+      previousValue: { status: fromStatus },
+      nextValue: { status: toStatus },
+      note,
+    }, session);
+
+    if (fromStatus === 'approved' || toStatus === 'approved') {
+      await recomputeProductRating(review.productId, session);
+    }
+
     return toStaffReviewDto(review);
-  }
-
-  review.status = toStatus;
-  await review.save();
-
-  await recordAudit({
-    actor,
-    action: 'review.status_change',
-    entityType: 'review',
-    entityId: review._id,
-    previousValue: { status: fromStatus },
-    nextValue: { status: toStatus },
-    note,
   });
-
-  if (fromStatus === 'approved' || toStatus === 'approved') {
-    await recomputeProductRating(review.productId);
-  }
-
-  return toStaffReviewDto(review);
 }
 
 /** Staff can delete any review; the audit entry keeps a snapshot of it. */
@@ -107,27 +98,28 @@ export async function deleteReviewForStaff(
   reviewId: string,
   actor: StaffActor,
 ): Promise<void> {
-  const review = await findReview(reviewId);
-  const wasApproved = review.status === 'approved';
+  return changeReview(reviewId, null, undefined, async (review, session) => {
+    const wasApproved = review.status === 'approved';
 
-  await review.deleteOne();
+    await review.deleteOne({ session });
 
-  await recordAudit({
-    actor,
-    action: 'review.delete',
-    entityType: 'review',
-    entityId: review._id,
-    previousValue: {
-      status: review.status,
-      rating: review.rating,
-      comment: review.comment,
-      userId: String(review.userId?._id ?? review.userId),
-      productId: String(review.productId?._id ?? review.productId),
-    },
-    nextValue: null,
+    await recordAudit({
+      actor,
+      action: 'review.delete',
+      entityType: 'review',
+      entityId: review._id,
+      previousValue: {
+        status: review.status,
+        rating: review.rating,
+        comment: review.comment,
+        userId: String(review.userId?._id ?? review.userId),
+        productId: String(review.productId?._id ?? review.productId),
+      },
+      nextValue: null,
+    }, session);
+
+    if (wasApproved) {
+      await recomputeProductRating(review.productId, session);
+    }
   });
-
-  if (wasApproved) {
-    await recomputeProductRating(review.productId);
-  }
 }

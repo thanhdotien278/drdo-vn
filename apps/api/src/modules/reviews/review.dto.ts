@@ -6,6 +6,7 @@ import type { UserDocument } from '../../models/User.js';
 export interface ReviewDto {
   id: string;
   productId: string;
+  revision: number;
   rating: number;
   comment: string;
   status: ReviewStatus;
@@ -30,6 +31,7 @@ export function toReviewDto(review: ReviewDocument): ReviewDto {
   return {
     id: String(review._id),
     productId: String(review.productId),
+    revision: review.__v,
     rating: review.rating,
     comment: review.comment ?? '',
     status: review.status,

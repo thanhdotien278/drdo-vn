@@ -1,4 +1,5 @@
-import { Types } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { OrderItemModel } from '../../models/OrderItem.js';
 import { OrderModel } from '../../models/Order.js';
@@ -21,7 +22,9 @@ const reviewBodySchema = z.object({
   comment: z.string().trim().max(2000).optional().default(''),
 });
 
-const reviewUpdateSchema = reviewBodySchema.partial();
+const reviewUpdateSchema = reviewBodySchema.partial().extend({
+  revision: z.number().int().nonnegative().optional(),
+});
 
 /**
  * Story 6.2 — a customer may review a product only when they own at least one
@@ -54,22 +57,27 @@ function assertObjectId(id: string, message = 'Không tìm thấy đánh giá'):
  */
 export async function recomputeProductRating(
   product: Types.ObjectId | string | { _id: Types.ObjectId },
+  session: ClientSession | null = null,
 ): Promise<void> {
   const productId = typeof product === 'object' && '_id' in product ? product._id : product;
   const [aggregate] = await ReviewModel.aggregate<{ average: number; count: number }>([
     { $match: { productId: new Types.ObjectId(String(productId)), status: 'approved' } },
     { $group: { _id: null, average: { $avg: '$rating' }, count: { $sum: 1 } } },
-  ]).exec();
+  ]).session(session).exec();
 
-  await ProductModel.updateOne(
+  // Force a write even if rounding leaves the displayed rating unchanged.
+  const result = await ProductModel.updateOne(
     { _id: productId },
     {
+      $inc: { __v: 1 },
       $set: {
         ratingAverage: aggregate ? Math.round(aggregate.average * 10) / 10 : 0,
         ratingCount: aggregate?.count ?? 0,
       },
     },
+    { session: session ?? undefined },
   ).exec();
+  if (!result.matchedCount) throw ApiError.notFound('Không tìm thấy sản phẩm');
 }
 
 export async function createReview(
@@ -151,13 +159,26 @@ export async function getMyReview(
   return { review: review ? toReviewDto(review) : null, eligible };
 }
 
-async function findOwnedReview(userId: string, reviewId: string): Promise<ReviewDocument> {
+// Keep the original revision across driver retries. A retry may refresh
+// other reviews for aggregation, but must never silently accept a newer edit.
+export async function changeReview<T>(
+  reviewId: string,
+  userId: string | null,
+  revision: number | undefined,
+  work: (review: ReviewDocument, session: ClientSession) => Promise<T>,
+): Promise<T> {
   assertObjectId(reviewId);
-  const review = await ReviewModel.findOne({ _id: reviewId, userId }).exec();
-  if (!review) {
-    throw ApiError.notFound('Không tìm thấy đánh giá');
-  }
-  return review;
+  return withMongoTransaction(async (session) => {
+    const review = await ReviewModel.findOne({
+      _id: reviewId, ...(userId !== null ? { userId } : {}),
+    }).session(session);
+    if (!review) throw ApiError.notFound('Không tìm thấy đánh giá');
+    revision ??= review.__v;
+    if (review.__v !== revision) {
+      throw ApiError.conflict('Đánh giá đã thay đổi. Vui lòng tải lại.');
+    }
+    return work(review, session);
+  });
 }
 
 /**
@@ -171,32 +192,34 @@ export async function updateMyReview(
   input: unknown,
 ): Promise<ReviewDto> {
   const data = parseInput(reviewUpdateSchema, input);
-  const review = await findOwnedReview(userId, reviewId);
 
-  const nextRating = data.rating ?? review.rating;
-  const nextComment = data.comment ?? review.comment;
-  const changed = nextRating !== review.rating || nextComment !== review.comment;
-  if (!changed) {
+  return changeReview(reviewId, userId, data.revision, async (review, session) => {
+    const nextRating = data.rating ?? review.rating;
+    const nextComment = data.comment ?? review.comment;
+    const changed = nextRating !== review.rating || nextComment !== review.comment;
+    if (!changed) {
+      return toReviewDto(review);
+    }
+
+    const wasApproved = review.status === 'approved';
+    review.rating = nextRating;
+    review.comment = nextComment;
+    review.status = 'pending';
+    await review.save({ session });
+
+    if (wasApproved) {
+      await recomputeProductRating(review.productId, session);
+    }
     return toReviewDto(review);
-  }
-
-  const wasApproved = review.status === 'approved';
-  review.rating = nextRating;
-  review.comment = nextComment;
-  review.status = 'pending';
-  await review.save();
-
-  if (wasApproved) {
-    await recomputeProductRating(review.productId);
-  }
-  return toReviewDto(review);
+  });
 }
 
 export async function deleteMyReview(userId: string, reviewId: string): Promise<void> {
-  const review = await findOwnedReview(userId, reviewId);
-  const wasApproved = review.status === 'approved';
-  await review.deleteOne();
-  if (wasApproved) {
-    await recomputeProductRating(review.productId);
-  }
+  return changeReview(reviewId, userId, undefined, async (review, session) => {
+    const wasApproved = review.status === 'approved';
+    await review.deleteOne({ session });
+    if (wasApproved) {
+      await recomputeProductRating(review.productId, session);
+    }
+  });
 }

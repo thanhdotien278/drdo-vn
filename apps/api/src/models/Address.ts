@@ -20,6 +20,11 @@ const addressSchema = new Schema(
   { timestamps: true },
 );
 
+addressSchema.index({ userId: 1 }, {
+  name: 'one_default_per_user',
+  unique: true,
+  partialFilterExpression: { isDefault: true },
+});
 addressSchema.index({ userId: 1, isDefault: -1, createdAt: 1 });
 
 export type Address = InferSchemaType<typeof addressSchema>;

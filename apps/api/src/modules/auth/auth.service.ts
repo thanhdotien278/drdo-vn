@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { PasswordResetTokenModel } from '../../models/PasswordResetToken.js';
@@ -116,10 +117,11 @@ export async function revokeRefreshSession(rawRefreshToken: string | null): Prom
   ).exec();
 }
 
-export async function revokeAllUserSessions(userId: string): Promise<void> {
+export async function revokeAllUserSessions(userId: string, session?: ClientSession): Promise<void> {
   await RefreshSessionModel.updateMany(
     { userId, revokedAt: null },
     { $set: { revokedAt: new Date() } },
+    { session },
   ).exec();
 }
 

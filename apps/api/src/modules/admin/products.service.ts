@@ -1,5 +1,6 @@
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
 import path from 'node:path';
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { BrandModel } from '../../models/Brand.js';
 import { CategoryModel } from '../../models/Category.js';
@@ -78,39 +79,45 @@ const adminProductListQuerySchema = paginationQuerySchema.extend({
   status: z.enum(['all', 'active', 'inactive', 'deleted']).default('all'),
 });
 
-async function findProduct(id: string): Promise<ProductDocument> {
+async function findProduct(id: string, session: ClientSession | null = null): Promise<ProductDocument> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest('ID sản phẩm không hợp lệ');
   }
-  const product = await ProductModel.findById(id).populate('category').populate('brand').exec();
+  const product = await ProductModel.findById(id).session(session);
   if (!product) {
     throw ApiError.notFound('Không tìm thấy sản phẩm');
   }
+  await product.populate({ path: 'category', options: { session } });
+  await product.populate({ path: 'brand', options: { session } });
   return product;
 }
 
-async function assertCategory(id: string): Promise<void> {
-  const category = await CategoryModel.findOne({ _id: id, isDeleted: false }).select('_id').exec();
-  if (!category) {
+async function assertCategory(id: string, session: ClientSession): Promise<void> {
+  const category = await CategoryModel.updateOne(
+    { _id: id, isDeleted: false }, { $inc: { __v: 1 } }, { session, timestamps: false },
+  );
+  if (!category.matchedCount) {
     throw new ApiError(400, 'INVALID_CATEGORY', 'Danh mục không hợp lệ');
   }
 }
 
-async function assertBrand(id: string): Promise<void> {
-  const brand = await BrandModel.findOne({ _id: id, isDeleted: false }).select('_id').exec();
-  if (!brand) {
+async function assertBrand(id: string, session: ClientSession): Promise<void> {
+  const brand = await BrandModel.updateOne(
+    { _id: id, isDeleted: false }, { $inc: { __v: 1 } }, { session, timestamps: false },
+  );
+  if (!brand.matchedCount) {
     throw new ApiError(400, 'INVALID_BRAND', 'Thương hiệu không hợp lệ');
   }
 }
 
-async function assertUniqueSlug(slug: string, excludeId?: string): Promise<void> {
-  const taken = await ProductModel.exists({ slug, ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
+async function assertUniqueSlug(slug: string, session: ClientSession, excludeId?: string): Promise<void> {
+  const taken = await ProductModel.exists({ slug, ...(excludeId ? { _id: { $ne: excludeId } } : {}) }).session(session);
   if (taken) {
     throw new ApiError(409, 'SLUG_TAKEN', 'Slug đã được sử dụng');
   }
 }
 
-async function assertUniqueSku(skus: string | string[], excludeId?: string): Promise<void> {
+async function assertUniqueSku(skus: string | string[], session: ClientSession, excludeId?: string): Promise<void> {
   const list = Array.isArray(skus) ? skus : [skus];
   if (list.length === 0) return;
 
@@ -125,7 +132,7 @@ async function assertUniqueSku(skus: string | string[], excludeId?: string): Pro
   const taken = await ProductModel.exists({
     $or: [{ sku: { $in: list } }, { 'variants.sku': { $in: list } }],
     ...(excludeId ? { _id: { $ne: excludeId } } : {}),
-  });
+  }).session(session);
   if (taken) {
     throw new ApiError(409, 'SKU_TAKEN', 'SKU đã được sử dụng');
   }
@@ -199,6 +206,9 @@ export async function createAdminProduct(
   }>;
 
   if (data.variants) {
+    if (data.variants.some((variant) => variant.id)) {
+      throw ApiError.conflict('Biến thể mới không được chỉ định ID');
+    }
     normalizedVariants = data.variants.map((variant, index) => ({
       sku: variant.sku.toUpperCase(),
       label: variant.label,
@@ -237,40 +247,41 @@ export async function createAdminProduct(
 
   const variantSkus = normalizedVariants.map((variant) => variant.sku);
 
-  await Promise.all([
-    assertUniqueSlug(slug),
-    assertUniqueSku(variantSkus),
-    assertCategory(data.category),
-    assertBrand(data.brand),
-  ]);
+  const id = await withMongoTransaction(async (session) => {
+    await assertUniqueSlug(slug, session);
+    await assertUniqueSku(variantSkus, session);
+    await assertCategory(data.category, session);
+    await assertBrand(data.brand, session);
 
-  const product = await ProductModel.create({
-    ...data,
-    slug,
-    sku: normalizedVariants[0].sku,
-    price: normalizedVariants[0].price,
-    salePrice: normalizedVariants[0].salePrice,
-    stockOnHand: normalizedVariants[0].stockOnHand,
-    lowStockThreshold: normalizedVariants[0].lowStockThreshold,
-    variants: normalizedVariants,
-    images: [],
+    const product = new ProductModel({
+      ...data,
+      slug,
+      sku: normalizedVariants[0].sku,
+      price: normalizedVariants[0].price,
+      salePrice: normalizedVariants[0].salePrice,
+      stockOnHand: normalizedVariants[0].stockOnHand,
+      lowStockThreshold: normalizedVariants[0].lowStockThreshold,
+      variants: normalizedVariants,
+      images: [],
+    });
+    await product.save({ session });
+
+    await recordAudit({
+      actor,
+      action: 'product.create',
+      entityType: 'product',
+      entityId: product._id,
+      nextValue: {
+        name: product.name,
+        slug: product.slug,
+        sku: product.sku,
+        price: product.price,
+        variantsCount: product.variants.length,
+      },
+    }, session);
+    return String(product._id);
   });
-
-  await recordAudit({
-    actor,
-    action: 'product.create',
-    entityType: 'product',
-    entityId: product._id,
-    nextValue: {
-      name: product.name,
-      slug: product.slug,
-      sku: product.sku,
-      price: product.price,
-      variantsCount: product.variants.length,
-    },
-  });
-
-  return getAdminProduct(String(product._id));
+  return getAdminProduct(id);
 }
 
 const UPDATABLE_FIELDS = [
@@ -295,7 +306,16 @@ export async function updateAdminProduct(
   actor: AuditActorInput,
 ): Promise<AdminProductDto> {
   const data = parseInput(productUpdateSchema, input);
-  const product = await findProduct(id);
+  return withMongoTransaction((session) => updateProduct(id, data, actor, session));
+}
+
+async function updateProduct(
+  id: string,
+  data: z.infer<typeof productUpdateSchema>,
+  actor: AuditActorInput,
+  session: ClientSession,
+): Promise<AdminProductDto> {
+  const product = await findProduct(id, session);
   if (product.isDeleted) {
     throw new ApiError(409, 'PRODUCT_DELETED', 'Sản phẩm đã bị xóa');
   }
@@ -318,30 +338,29 @@ export async function updateAdminProduct(
   if (data.slug !== undefined) {
     const slug = slugify(data.slug);
     if (slug !== product.slug) {
-      await assertUniqueSlug(slug, String(product._id));
+      await assertUniqueSlug(slug, session, String(product._id));
       previousValue.slug = product.slug;
       nextValue.slug = slug;
       product.slug = slug;
     }
   }
   if (data.variants !== undefined) {
-    const existingById = new Map(
-      (product.variants ?? []).map((variant) => [
-        String((variant as { _id?: unknown })._id ?? ''),
-        variant,
-      ]),
-    );
-    const existingBySku = new Map(
-      (product.variants ?? []).map((variant) => [variant.sku, variant]),
-    );
-
+    const existingById = new Map(product.variants.map((v) => [String(v._id), v]));
+    const existingBySku = new Map(product.variants.map((v) => [v.sku, v]));
+    const ids = new Set<string>();
     const nextVariants = data.variants.map((variant, index) => {
       const normalizedSku = variant.sku.toUpperCase();
-      const matched =
-        (variant.id ? existingById.get(variant.id) : undefined) ??
-        existingBySku.get(normalizedSku);
+      const bySku = existingBySku.get(normalizedSku);
+      const matched = variant.id ? existingById.get(variant.id.toLowerCase()) : bySku;
+      if (variant.id && !matched) throw ApiError.conflict('ID biến thể không thuộc sản phẩm');
+      const _id = matched?._id ?? new Types.ObjectId();
+      if (ids.has(String(_id))) throw ApiError.conflict('ID biến thể bị trùng');
+      ids.add(String(_id));
+      if (bySku && bySku.stockReserved > 0 && bySku !== matched) {
+        throw ApiError.conflict('Không thể đổi ID biến thể đang giữ hàng');
+      }
       return {
-        ...(variant.id ? { _id: new Types.ObjectId(variant.id) } : matched?._id ? { _id: matched._id } : {}),
+        _id,
         sku: normalizedSku,
         label: variant.label,
         price: variant.price,
@@ -355,8 +374,14 @@ export async function updateAdminProduct(
       };
     });
 
+    // Inventory writes touch this same document. A concurrent reservation
+    // forces a transaction retry and a fresh check before replacing the array.
+    if (product.variants.some((v) => v.stockReserved > 0 && !ids.has(String(v._id)))) {
+      throw ApiError.conflict('Không thể xóa biến thể đang giữ hàng');
+    }
     await assertUniqueSku(
       nextVariants.map((variant) => variant.sku),
+      session,
       String(product._id),
     );
 
@@ -381,7 +406,7 @@ export async function updateAdminProduct(
     if (data.sku !== undefined) {
       const sku = data.sku.toUpperCase();
       if (sku !== product.sku) {
-        await assertUniqueSku(sku, String(product._id));
+        await assertUniqueSku(sku, session, String(product._id));
         previousValue.sku = product.sku;
         nextValue.sku = sku;
         product.sku = sku;
@@ -400,13 +425,13 @@ export async function updateAdminProduct(
     }
   }
   if (data.category !== undefined && String(product.category?._id ?? product.category) !== data.category) {
-    await assertCategory(data.category);
+    await assertCategory(data.category, session);
     previousValue.category = String(product.category?._id ?? product.category);
     nextValue.category = data.category;
     product.category = new Types.ObjectId(data.category);
   }
   if (data.brand !== undefined && String(product.brand?._id ?? product.brand) !== data.brand) {
-    await assertBrand(data.brand);
+    await assertBrand(data.brand, session);
     previousValue.brand = String(product.brand?._id ?? product.brand);
     nextValue.brand = data.brand;
     product.brand = new Types.ObjectId(data.brand);
@@ -422,7 +447,7 @@ export async function updateAdminProduct(
     return toAdminProductDto(product);
   }
 
-  await product.save();
+  await product.save({ session });
 
   const prevRest = { ...previousValue };
   const nextRest = { ...nextValue };
@@ -437,7 +462,7 @@ export async function updateAdminProduct(
       entityId: product._id,
       previousValue: { isActive: previousValue.isActive },
       nextValue: { isActive: nextValue.isActive },
-    });
+    }, session);
   }
   if (Object.keys(nextRest).length > 0) {
     await recordAudit({
@@ -447,10 +472,10 @@ export async function updateAdminProduct(
       entityId: product._id,
       previousValue: prevRest,
       nextValue: nextRest,
-    });
+    }, session);
   }
 
-  return toAdminProductDto(await product.populate(['category', 'brand']));
+  return toAdminProductDto(await findProduct(id, session));
 }
 
 export async function deleteAdminProduct(

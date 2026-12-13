@@ -85,7 +85,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
     if (!rejectTarget) return;
     const ok = await run(
       rejectTarget.id,
-      () => api.setStatus(rejectTarget.id, 'rejected', rejectReason.trim() || undefined),
+      () => api.setStatus(rejectTarget.id, 'rejected', rejectTarget.revision, rejectReason.trim() || undefined),
       'Đã từ chối đánh giá',
     );
     if (ok) {
@@ -209,7 +209,7 @@ export function StaffReviewsPage({ title, api }: { title: string; api: ReviewsAp
                             onClick={() =>
                               void run(
                                 review.id,
-                                () => api.setStatus(review.id, 'approved'),
+                                () => api.setStatus(review.id, 'approved', review.revision),
                                 'Đã duyệt đánh giá',
                               )
                             }

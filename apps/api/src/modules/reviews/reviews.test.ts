@@ -56,6 +56,7 @@ const SHIPPING = {
 };
 
 interface ReviewBody {
+  revision: number;
   id: string;
   rating: number;
   comment: string;
@@ -351,7 +352,7 @@ test('employee sees the pending queue and approves the review', async () => {
 
   const approve = await api('PATCH', `/api/employee/reviews/${reviewId}/status`, {
     token: employeeToken,
-    body: { status: 'approved', note: 'Nội dung ổn' },
+    body: { revision: pending.revision, status: 'approved', note: 'Nội dung ổn' },
   });
   assert.equal(approve.status, 200, JSON.stringify(approve.body));
   assert.equal((approve.body.data as ReviewBody).status, 'approved');
@@ -410,14 +411,14 @@ test('a customer cannot edit or delete another customer review', async () => {
 test('admin approves the second review; approved-only aggregation is correct', async () => {
   const approve = await api('PATCH', `/api/admin/reviews/${review2Id}/status`, {
     token: adminToken,
-    body: { status: 'approved' },
+    body: { revision: 0, status: 'approved' },
   });
   assert.equal(approve.status, 200);
 
   // Re-approve the edited first review (rating 4) through the admin queue.
   const reapprove = await api('PATCH', `/api/admin/reviews/${reviewId}/status`, {
     token: adminToken,
-    body: { status: 'approved' },
+    body: { revision: 2, status: 'approved' },
   });
   assert.equal(reapprove.status, 200);
 
@@ -432,7 +433,7 @@ test('admin approves the second review; approved-only aggregation is correct', a
   const review3Id = (created.body.data as ReviewBody).id;
   const approve3 = await api('PATCH', `/api/employee/reviews/${review3Id}/status`, {
     token: employeeToken,
-    body: { status: 'approved' },
+    body: { revision: 0, status: 'approved' },
   });
   assert.equal(approve3.status, 200);
 
@@ -459,7 +460,7 @@ test('admin approves the second review; approved-only aggregation is correct', a
 test('rejecting an approved review removes it from the aggregate; deletion recomputes too', async () => {
   const reject = await api('PATCH', `/api/admin/reviews/${review2Id}/status`, {
     token: adminToken,
-    body: { status: 'rejected', note: 'Ngôn từ chưa phù hợp' },
+    body: { revision: 1, status: 'rejected', note: 'Ngôn từ chưa phù hợp' },
   });
   assert.equal(reject.status, 200);
   assert.deepEqual(await productRating(product2Id), { ratingAverage: 0, ratingCount: 0 });
@@ -493,7 +494,7 @@ test('failed moderation attempts write no audit rows', async () => {
   assert.equal(bad.status, 400, 'staff cannot force a review back to pending');
   const missing = await api('PATCH', '/api/admin/reviews/000000000000000000000000/status', {
     token: adminToken,
-    body: { status: 'approved' },
+    body: { revision: 0, status: 'approved' },
   });
   assert.equal(missing.status, 404);
   assert.equal((await auditEntries({ entityType: 'review' })).length, before);

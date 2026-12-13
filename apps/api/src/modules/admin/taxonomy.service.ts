@@ -1,4 +1,5 @@
-import { Types, type Model } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession, type Model } from 'mongoose';
 import { z } from 'zod';
 import { BrandModel, type BrandDocument } from '../../models/Brand.js';
 import { CategoryModel, type CategoryDocument } from '../../models/Category.js';
@@ -74,11 +75,11 @@ const brandCreateSchema = z.object({
 
 const brandUpdateSchema = brandCreateSchema.partial();
 
-async function findTaxonomy(kind: TaxonomyKind, id: string): Promise<CategoryDocument | BrandDocument> {
+async function findTaxonomy(kind: TaxonomyKind, id: string, session: ClientSession | null = null): Promise<CategoryDocument | BrandDocument> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest(`ID ${CONFIGS[kind].entityLabel} không hợp lệ`);
   }
-  const doc = await CONFIGS[kind].model.findById(id).exec();
+  const doc = await CONFIGS[kind].model.findById(id).session(session);
   if (!doc) {
     throw ApiError.notFound(`Không tìm thấy ${CONFIGS[kind].entityLabel}`);
   }
@@ -280,41 +281,43 @@ async function deleteTaxonomy(
   actor: AuditActorInput,
 ): Promise<{ ok: true }> {
   const config = CONFIGS[kind];
-  const doc = await findTaxonomy(kind, id);
-  if (doc.isDeleted) {
-    throw new ApiError(409, 'ALREADY_DELETED', `${config.entityLabel} đã bị xóa`);
-  }
+  await withMongoTransaction(async (session) => {
+    const doc = await findTaxonomy(kind, id, session);
+    if (doc.isDeleted) {
+      throw new ApiError(409, 'ALREADY_DELETED', `${config.entityLabel} đã bị xóa`);
+    }
 
-  const referencing = await ProductModel.countDocuments({
-    [config.productField]: doc._id,
-    isDeleted: false,
-  }).exec();
-  if (referencing > 0) {
-    throw new ApiError(
-      409,
-      config.inUseCode,
-      `Không thể xóa ${config.entityLabel} đang được ${referencing} sản phẩm sử dụng`,
-      { products: referencing },
-    );
-  }
+    await config.model
+      .updateOne(
+        { _id: doc._id, isDeleted: false },
+        // Release the slug so a replacement taxonomy can reuse the name.
+        { $set: { isDeleted: true, isActive: false, slug: `${doc.slug}--del-${Date.now()}` } },
+        { session },
+      )
+      .exec();
 
-  await config.model
-    .updateOne(
-      { _id: doc._id },
-      // Release the slug so a replacement taxonomy can reuse the name.
-      { $set: { isDeleted: true, isActive: false, slug: `${doc.slug}--del-${Date.now()}` } },
-    )
-    .exec();
+    const referencing = await ProductModel.countDocuments({
+      [config.productField]: doc._id,
+      isDeleted: false,
+    }).session(session);
+    if (referencing > 0) {
+      throw new ApiError(
+        409,
+        config.inUseCode,
+        `Không thể xóa ${config.entityLabel} đang được ${referencing} sản phẩm sử dụng`,
+        { products: referencing },
+      );
+    }
 
-  await recordAudit({
-    actor,
-    action: `${kind}.delete`,
-    entityType: kind,
-    entityId: doc._id,
-    previousValue: { isDeleted: false, name: doc.name, slug: doc.slug },
-    nextValue: { isDeleted: true },
+    await recordAudit({
+      actor,
+      action: `${kind}.delete`,
+      entityType: kind,
+      entityId: doc._id,
+      previousValue: { isDeleted: false, name: doc.name, slug: doc.slug },
+      nextValue: { isDeleted: true },
+    }, session);
   });
-
   return { ok: true };
 }
 

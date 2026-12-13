@@ -1,3 +1,4 @@
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { ProductModel } from '../../models/Product.js';
@@ -93,9 +94,7 @@ export async function removeWishlistItem(
 }
 
 /**
- * Story 6.1 — move to cart. The add goes through the Epic 3 cart service so
- * stock/availability validation is single-sourced; the wishlist row is only
- * removed after the cart add succeeds, so a rejected move preserves the row.
+ * Claim the row before adding to the cart. A rejected add rolls back the claim.
  */
 export async function moveWishlistItemToCart(
   userId: string,
@@ -104,43 +103,44 @@ export async function moveWishlistItemToCart(
 ): Promise<{ wishlist: WishlistItemDto[]; cart: CartDto }> {
   const data = parseInput(moveToCartSchema, input ?? {});
   assertProductId(productId);
-  const item = await WishlistItemModel.findOne({ userId, productId }).exec();
-  if (!item) {
-    throw ApiError.notFound('Không tìm thấy sản phẩm trong danh sách yêu thích');
-  }
-
-  const product = await ProductModel.findById(productId).exec();
-  if (!product || !product.isActive || product.isDeleted) {
-    throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Sản phẩm không còn kinh doanh');
-  }
-
-  const activeVariants = (product.variants ?? []).filter((v) => v.isActive !== false);
-  if (activeVariants.length === 0) {
-    throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Sản phẩm không còn kinh doanh');
-  }
-
-  let resolvedVariantId: string;
-  if (data.variantId !== undefined) {
-    if (!Types.ObjectId.isValid(data.variantId)) {
-      throw ApiError.badRequest('Phân loại sản phẩm không hợp lệ');
+  const cart = await withMongoTransaction(async (session) => {
+    const item = await WishlistItemModel.findOneAndDelete({ userId, productId }, { session });
+    if (!item) {
+      throw ApiError.notFound('Không tìm thấy sản phẩm trong danh sách yêu thích');
     }
-    const foundActive = activeVariants.find((v) => String(v._id) === data.variantId);
-    if (!foundActive) {
-      const existsInactive = (product.variants ?? []).some((v) => String(v._id) === data.variantId);
-      if (existsInactive) {
-        throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Phân loại sản phẩm không còn kinh doanh');
+
+    const product = await ProductModel.findById(productId).session(session);
+    if (!product || !product.isActive || product.isDeleted) {
+      throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Sản phẩm không còn kinh doanh');
+    }
+
+    const activeVariants = (product.variants ?? []).filter((v) => v.isActive !== false);
+    if (activeVariants.length === 0) {
+      throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Sản phẩm không còn kinh doanh');
+    }
+
+    let resolvedVariantId: string;
+    if (data.variantId !== undefined) {
+      if (!Types.ObjectId.isValid(data.variantId)) {
+        throw ApiError.badRequest('Phân loại sản phẩm không hợp lệ');
       }
-      throw ApiError.badRequest('Phân loại sản phẩm không thuộc sản phẩm này');
+      const foundActive = activeVariants.find((v) => String(v._id) === data.variantId);
+      if (!foundActive) {
+        const existsInactive = (product.variants ?? []).some((v) => String(v._id) === data.variantId);
+        if (existsInactive) {
+          throw new ApiError(400, 'PRODUCT_UNAVAILABLE', 'Phân loại sản phẩm không còn kinh doanh');
+        }
+        throw ApiError.badRequest('Phân loại sản phẩm không thuộc sản phẩm này');
+      }
+      resolvedVariantId = String(foundActive._id);
+    } else if (activeVariants.length === 1) {
+      resolvedVariantId = String(activeVariants[0]._id);
+    } else {
+      throw ApiError.badRequest('Vui lòng chọn phân loại sản phẩm trước khi chuyển vào giỏ hàng');
     }
-    resolvedVariantId = String(foundActive._id);
-  } else if (activeVariants.length === 1) {
-    resolvedVariantId = String(activeVariants[0]._id);
-  } else {
-    throw ApiError.badRequest('Vui lòng chọn phân loại sản phẩm trước khi chuyển vào giỏ hàng');
-  }
 
-  const cart = await addCartItem(userId, { productId, variantId: resolvedVariantId, qty: 1 });
-  await WishlistItemModel.deleteOne({ _id: item._id }).exec();
+    return addCartItem(userId, { productId, variantId: resolvedVariantId, qty: 1 }, session);
+  });
 
   return { wishlist: await listWishlist(userId), cart };
 }

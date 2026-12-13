@@ -18,7 +18,7 @@ const reviewSchema = new Schema(
     comment: { type: String, default: '', trim: true, maxlength: 2000 },
     status: { type: String, enum: REVIEW_STATUSES, required: true, default: 'pending', index: true },
   },
-  { timestamps: true },
+  { timestamps: true, optimisticConcurrency: true },
 );
 
 reviewSchema.index({ userId: 1, productId: 1 }, { unique: true });

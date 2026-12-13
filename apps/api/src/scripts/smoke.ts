@@ -366,10 +366,10 @@ async function runSmoke(): Promise<void> {
       body: { rating: 5, comment: 'Sản phẩm rất tốt cho da nhạy cảm!' },
     });
     assert.equal(reviewCreate.status, 201, `review create failed: ${reviewCreate.text}`);
-    const reviewId = (reviewCreate.body.data as { id: string }).id;
+    const { id: reviewId, revision } = reviewCreate.body.data as { id: string; revision: number };
     const moderateRes = await req('PATCH', `/api/employee/reviews/${reviewId}/status`, {
       token: empAuth.token,
-      body: { status: 'approved' },
+      body: { status: 'approved', revision },
     });
     assert.equal(moderateRes.status, 200);
     console.log('[smoke] 7. Order Lifecycle, Deduct, Payment RBAC, Loyalty & Review OK');

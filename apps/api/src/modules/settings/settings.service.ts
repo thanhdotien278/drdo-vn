@@ -1,3 +1,4 @@
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
 import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -241,9 +242,6 @@ export async function updateShopSettings(
   actor: AuditActorInput,
 ): Promise<AdminShopSettingsDto> {
   const data = parseInput(updateSettingsSchema, body, 'Cấu hình cửa hàng không hợp lệ');
-  const existing = await SiteSettingModel.findOne({ key: 'default' }).lean();
-  const previous = toAdminSettingsDto(existing);
-
   const $set: Record<string, unknown> = {
     updatedBy: actor.userId ?? null,
   };
@@ -284,25 +282,30 @@ export async function updateShopSettings(
     $set.orderEmailFromEmail = data.orderEmail.fromEmail;
   }
 
-  const updated = await SiteSettingModel.findOneAndUpdate(
-    { key: 'default' },
-    {
-      $set,
-      $setOnInsert: { key: 'default' },
-    },
-    { upsert: true, new: true },
-  ).lean();
+  return withMongoTransaction(async (session) => {
+    const existing = await SiteSettingModel.findOne({ key: 'default' }).session(session).lean();
+    const previous = toAdminSettingsDto(existing);
 
-  const next = toAdminSettingsDto(updated);
+    const updated = await SiteSettingModel.findOneAndUpdate(
+      { key: 'default' },
+      {
+        $set,
+        $setOnInsert: { key: 'default' },
+      },
+      { upsert: true, new: true, session },
+    ).lean();
 
-  await recordAudit({
-    actor,
-    action: 'settings.update',
-    entityType: 'site_setting',
-    entityId: 'default',
-    previousValue: toAuditValue(previous),
-    nextValue: toAuditValue(next),
+    const next = toAdminSettingsDto(updated);
+
+    await recordAudit({
+      actor,
+      action: 'settings.update',
+      entityType: 'site_setting',
+      entityId: 'default',
+      previousValue: toAuditValue(previous),
+      nextValue: toAuditValue(next),
+    }, session);
+
+    return next;
   });
-
-  return next;
 }

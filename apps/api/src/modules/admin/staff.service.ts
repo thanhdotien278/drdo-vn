@@ -1,4 +1,5 @@
-import { Types } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { UserModel, type UserDocument, type UserRole } from '../../models/User.js';
 import { ApiError } from '../../utils/apiError.js';
@@ -42,11 +43,33 @@ export async function listAdminStaff(): Promise<AdminStaffDto[]> {
   return users.map(toAdminStaffDto);
 }
 
-async function findStaff(id: string): Promise<UserDocument> {
+async function changeStaff(
+  id: string,
+  actor: AuditActorInput,
+  work: (user: UserDocument, session: ClientSession) => Promise<AdminStaffDto>,
+) {
+  return withMongoTransaction(async (session) => {
+    // Both requests lock the same first active admin, even for distinct targets.
+    const active = { roles: 'admin', status: 'active' };
+    await UserModel.findOneAndUpdate(active, { $inc: { __v: 1 } }, {
+      sort: { _id: 1 }, session, timestamps: false,
+    });
+    if (actor.userId && !(await UserModel.exists({ ...active, _id: actor.userId }).session(session))) {
+      throw ApiError.conflict('Tài khoản không còn quyền quản trị');
+    }
+    const result = await work(await findStaff(id, session), session);
+    if (!(await UserModel.exists(active).session(session))) {
+      throw ApiError.conflict('Phải còn ít nhất một quản trị viên hoạt động');
+    }
+    return result;
+  });
+}
+
+async function findStaff(id: string, session: ClientSession): Promise<UserDocument> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest('ID nhân sự không hợp lệ');
   }
-  const user = await UserModel.findById(id).exec();
+  const user = await UserModel.findById(id).session(session);
   if (!user || !user.roles.some((role) => (STAFF_ROLES as readonly string[]).includes(role))) {
     throw ApiError.notFound('Không tìm thấy tài khoản nhân sự');
   }
@@ -102,35 +125,35 @@ export async function setAdminStaffRole(
   actor: AuditActorInput,
 ): Promise<AdminStaffDto> {
   const data = parseInput(staffRoleSchema, input);
-  const user = await findStaff(id);
+  return changeStaff(id, actor, async (user, session) => {
+    if (isSelf(actor, user)) {
+      throw new ApiError(
+        409,
+        'CANNOT_CHANGE_OWN_ROLE',
+        'Không thể thay đổi vai trò của chính mình',
+      );
+    }
 
-  if (isSelf(actor, user)) {
-    throw new ApiError(
-      409,
-      'CANNOT_CHANGE_OWN_ROLE',
-      'Không thể thay đổi vai trò của chính mình',
-    );
-  }
+    const previousRoles = [...user.roles] as UserRole[];
+    if (previousRoles.length === 1 && previousRoles[0] === data.role) {
+      return toAdminStaffDto(user);
+    }
 
-  const previousRoles = [...user.roles] as UserRole[];
-  if (previousRoles.length === 1 && previousRoles[0] === data.role) {
+    user.roles = [data.role];
+    await user.save({ session });
+
+    await recordAudit({
+      actor,
+      action: 'staff.role_change',
+      entityType: 'user',
+      entityId: user._id,
+      previousValue: { roles: previousRoles, status: user.status },
+      nextValue: { roles: user.roles, status: user.status },
+      note: data.note,
+    }, session);
+
     return toAdminStaffDto(user);
-  }
-
-  user.roles = [data.role];
-  await user.save();
-
-  await recordAudit({
-    actor,
-    action: 'staff.role_change',
-    entityType: 'user',
-    entityId: user._id,
-    previousValue: { roles: previousRoles, status: user.status },
-    nextValue: { roles: user.roles, status: user.status },
-    note: data.note,
   });
-
-  return toAdminStaffDto(user);
 }
 
 export async function setAdminStaffStatus(
@@ -139,37 +162,37 @@ export async function setAdminStaffStatus(
   actor: AuditActorInput,
 ): Promise<AdminStaffDto> {
   const data = parseInput(staffStatusSchema, input);
-  const user = await findStaff(id);
+  return changeStaff(id, actor, async (user, session) => {
+    if (isSelf(actor, user) && data.status !== 'active') {
+      throw new ApiError(
+        409,
+        'CANNOT_DEACTIVATE_SELF',
+        'Không thể vô hiệu hóa tài khoản đang đăng nhập',
+      );
+    }
 
-  if (isSelf(actor, user) && data.status !== 'active') {
-    throw new ApiError(
-      409,
-      'CANNOT_DEACTIVATE_SELF',
-      'Không thể vô hiệu hóa tài khoản đang đăng nhập',
-    );
-  }
+    if (user.status === data.status) {
+      return toAdminStaffDto(user);
+    }
 
-  if (user.status === data.status) {
+    const previousStatus = user.status;
+    user.status = data.status;
+    await user.save({ session });
+
+    if (data.status !== 'active') {
+      await revokeAllUserSessions(String(user._id), session);
+    }
+
+    await recordAudit({
+      actor,
+      action: 'staff.status_change',
+      entityType: 'user',
+      entityId: user._id,
+      previousValue: { roles: user.roles, status: previousStatus },
+      nextValue: { roles: user.roles, status: data.status },
+      note: data.note,
+    }, session);
+
     return toAdminStaffDto(user);
-  }
-
-  const previousStatus = user.status;
-  user.status = data.status;
-  await user.save();
-
-  if (data.status !== 'active') {
-    await revokeAllUserSessions(String(user._id));
-  }
-
-  await recordAudit({
-    actor,
-    action: 'staff.status_change',
-    entityType: 'user',
-    entityId: user._id,
-    previousValue: { roles: user.roles, status: previousStatus },
-    nextValue: { roles: user.roles, status: data.status },
-    note: data.note,
   });
-
-  return toAdminStaffDto(user);
 }
