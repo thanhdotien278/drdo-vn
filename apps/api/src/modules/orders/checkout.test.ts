@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { ClientSession, Types } from 'mongoose';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
@@ -21,12 +22,13 @@ const PASSWORD = 'Password123!';
 async function api(
   method: string,
   path: string,
-  options: { token?: string; body?: unknown } = {},
+  options: { token?: string; body?: unknown; key?: string } = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const response = await fetch(`${baseUrl}${path}`, {
     method,
     headers: {
       Accept: 'application/json',
+      ...(options.key ? { 'Idempotency-Key': options.key } : {}),
       ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
     },
@@ -979,29 +981,40 @@ test('Story 3.3: Guest cannot pass addressId, saveAddress, or pointsToRedeem > 0
   assert.equal(withPoints.status, 400);
 });
 
-test('Story 3.3: Variant stock reservation compensates line 1 when line 2 lacks stock', async () => {
+test('Story 3.3: Variant stock reservation rolls back a successful first write when the second misses', async (t) => {
   const { ProductModel } = await import('../../models/Product.js');
   const multiProduct = await ProductModel.findOne({ slug: 'serum-da-bien-the' }).exec();
   const v1 = multiProduct!.variants[0]; // availableStock = 5, stockReserved = 0
   const v2 = multiProduct!.variants[1]; // availableStock = 1, stockReserved = 1
 
+  const collection = ProductModel.collection;
+  const update = collection.updateOne.bind(collection);
+  let firstModified = 0;
+  const writes = t.mock.method(collection, 'updateOne', async (...args: Parameters<typeof update>) => {
+    if (firstModified) return { modifiedCount: 0 };
+    const result = await update(...args);
+    firstModified = result.modifiedCount;
+    return result;
+  });
   const res = await api('POST', '/api/orders', {
     body: {
       paymentMethod: 'cod',
       shipping: SHIPPING,
       items: [
         { productId: String(multiProduct!._id), variantId: String(v1._id), qty: 2 },
-        { productId: String(multiProduct!._id), variantId: String(v2._id), qty: 5 },
+        { productId: String(multiProduct!._id), variantId: String(v2._id), qty: 1 },
       ],
     },
   });
+  assert.equal(firstModified, 1);
+  assert.equal(writes.mock.callCount(), 2);
   assert.equal(res.status, 400, JSON.stringify(res.body));
   assert.equal(errorCode(res.body), 'INSUFFICIENT_STOCK');
 
   const reloaded = await ProductModel.findById(multiProduct!._id).exec();
   const reloadedV1 = reloaded!.variants.find((v) => String(v._id) === String(v1._id))!;
   const reloadedV2 = reloaded!.variants.find((v) => String(v._id) === String(v2._id))!;
-  assert.equal(reloadedV1.stockReserved, 0, 'line 1 reservation must remain untouched/compensated');
+  assert.equal(reloadedV1.stockReserved, 0, 'line 1 reservation must be rolled back');
   assert.equal(reloadedV1.availableStock, 5);
   assert.equal(reloadedV2.stockReserved, 1);
   assert.equal(reloadedV2.availableStock, 1);
@@ -1118,4 +1131,281 @@ test('Story 3.4: Customer order list sorts newest first and detail exposes carri
 
   const unauthDetailRes = await api('GET', `/api/orders/${firstOrderNo}`);
   assert.equal(unauthDetailRes.status, 401);
+});
+
+// Batch 2B — independent inventory and customers for each race.
+async function stockFixture(sku: string, stockOnHand = 10) {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { category, brand } = await ProductModel.findById(products.serum.id).orFail();
+  return ProductModel.create({
+    name: sku, sku, slug: sku.toLowerCase(), price: 100_000, stockOnHand, category, brand,
+  });
+}
+
+async function customerFixture() {
+  const { Types } = await import('mongoose');
+  return {
+    id: String(new Types.ObjectId()), email: 'race@test.dev', fullName: 'Test', phone: '',
+    roles: ['customer' as const], status: 'active' as const,
+  };
+}
+
+test('20 checkouts for the last unit commit one reservation and one order', async () => {
+  const { OrderModel } = await import('../../models/Order.js');
+  const product = await stockFixture('LAST', 1);
+  const before = await OrderModel.countDocuments();
+  const body = { paymentMethod: 'cod', shipping: SHIPPING, items: [{ productId: product.id, qty: 1 }] };
+  const results = await Promise.all(Array.from({ length: 20 }, () => api('POST', '/api/orders', { body })));
+  assert.equal(results.filter(r => r.status === 201).length, 1);
+  assert.equal(results.filter(r => errorCode(r.body) === 'INSUFFICIENT_STOCK').length, 19);
+  assert.equal(await OrderModel.countDocuments(), before + 1);
+  const after = await product.$model().findById(product._id).orFail();
+  assert.equal(after.availableStock, 0);
+  assert.equal(after.stockReserved, 1);
+});
+
+test('Idempotency-Key replays a single guest order and rejects a different payload', async () => {
+  const { OrderModel } = await import('../../models/Order.js');
+  const product = await stockFixture('REPLAY');
+  const before = await OrderModel.countDocuments();
+  const body = { paymentMethod: 'cod', shipping: SHIPPING, items: [{ productId: product.id, qty: 1 }] };
+  const key = 'guest-replay';
+  const submit = () => api('POST', '/api/orders', { body, key });
+  const results = await Promise.all([submit(), submit()]);
+  results.push(await submit());
+  assert.deepEqual(results.map(r => r.status), [201, 201, 201]);
+  assert.equal(new Set(results.map(r => (r.body.data as { id: string }).id)).size, 1);
+  assert.equal(await OrderModel.countDocuments(), before + 1);
+  assert.equal((await product.$model().findById(product._id).orFail()).stockReserved, 1);
+  assert.equal((await api('POST', '/api/orders', { key, body: { ...body, notesCustomer: 'other' } })).status, 409);
+});
+
+test('simultaneous customer submits replay before validating the cleared cart', async () => {
+  const { addCartItem, getCart } = await import('../cart/cart.service.js');
+  const { checkout } = await import('./order.service.js');
+  const { OrderModel } = await import('../../models/Order.js');
+  const user = await customerFixture();
+  const product = await stockFixture('CUSTOMER-REPLAY');
+  await addCartItem(user.id, { productId: product.id, qty: 1 });
+  const submit = () => checkout(user, { shipping: SHIPPING, paymentMethod: 'cod' }, 'customer-replay');
+  const orders = await Promise.all([submit(), submit()]);
+  assert.equal(orders[0].id, orders[1].id);
+  assert.equal(await OrderModel.countDocuments({ userId: user.id }), 1);
+  assert.equal((await getCart(user.id)).itemCount, 0);
+  assert.equal((await product.$model().findById(product._id).orFail()).stockReserved, 1);
+});
+
+test('concurrent cart adds preserve quantity, enforce 999 and price only available lines', async () => {
+  const { addCartItem, getCart } = await import('../cart/cart.service.js');
+  const { checkout } = await import('./order.service.js');
+  const { id } = await customerFixture();
+  const product = await stockFixture('MERGE', 2000);
+  const productId = product.id;
+  await Promise.all(Array.from({ length: 25 }, () => addCartItem(id, { productId, qty: 1 })));
+  assert.equal((await getCart(id)).itemCount, 25);
+  await addCartItem(id, { productId, qty: 974 });
+  await assert.rejects(addCartItem(id, { productId, qty: 1, clampToStock: true }), /999/);
+  assert.equal((await getCart(id)).itemCount, 999);
+  await assert.rejects(checkout(null, {
+    paymentMethod: 'cod', shipping: SHIPPING,
+    items: [{ productId, qty: 500 }, { productId, variantId: String(product.variants[0]._id), qty: 500 }],
+  }), /999/);
+
+  const other = await stockFixture('HIDDEN');
+  await Promise.all(Array.from({ length: 6 }, () =>
+    addCartItem(id, { productId: other.id, qty: 2, clampToStock: true }),
+  ));
+  assert.equal((await getCart(id)).items.find(item => item.product?.id === other.id)?.qty, 10);
+  other.isActive = false;
+  await other.save();
+  product.price = 150_000;
+  await product.save();
+  const cart = await getCart(id);
+  const line = cart.items.find(item => item.product?.id === productId)!;
+  assert.equal(line.priceChanged, true);
+  assert.equal(line.unitPriceSnapshot, 100_000);
+  assert.equal(line.unitPrice, 150_000);
+  assert.equal(cart.subtotal, 999 * 150_000);
+  product.stockOnHand = 998;
+  await product.save();
+  const short = await getCart(id);
+  assert.equal(short.subtotal, 0);
+  assert.equal(short.items.find(item => item.product?.id === productId)?.product?.purchasable, true);
+});
+
+test('checkout retry preserves concurrent B and extra units of A, replay leaves cart intact', async (t) => {
+  const { addCartItem, getCart } = await import('../cart/cart.service.js');
+  const { checkout } = await import('./order.service.js');
+  const { CartItemModel } = await import('../../models/CartItem.js');
+  const user = await customerFixture();
+  const a = await stockFixture('CART-A');
+  const b = await stockFixture('CART-B');
+  await addCartItem(user.id, { productId: a.id, qty: 2 });
+  const remove = CartItemModel.collection.deleteOne.bind(CartItemModel.collection);
+  t.mock.method(CartItemModel.collection, 'deleteOne', async (...args: Parameters<typeof remove>) => {
+    await addCartItem(user.id, { productId: b.id, qty: 1 });
+    await addCartItem(user.id, { productId: a.id, qty: 3 });
+    return remove(...args);
+  }, { times: 1 });
+  const submit = () => checkout(user, { paymentMethod: 'cod', shipping: SHIPPING }, 'retry');
+  const order = await submit();
+  assert.deepEqual(order.items.map(i => [i.productId, i.qty]), [[a.id, 2]]);
+  assert.equal((await submit()).id, order.id);
+  const cart = await getCart(user.id);
+  assert.deepEqual(cart.items.map(i => [i.product?.id, i.qty]), [[a.id, 3], [b.id, 1]]);
+});
+
+test('shipment exception on line two rolls back line one, marker, status and event', async (t) => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { OrderModel } = await import('../../models/Order.js');
+  const { OrderStatusEventModel } = await import('../../models/OrderStatusEvent.js');
+  const { checkout } = await import('./order.service.js');
+  const { transitionOrderStatus } = await import('./orderManagement.service.js');
+  const a = await stockFixture('SHIP-A');
+  const b = await stockFixture('SHIP-B');
+  const order = await checkout(null, {
+    paymentMethod: 'cod', shipping: SHIPPING, items: [a, b].map(p => ({ productId: p.id, qty: 2 })),
+  });
+  const move = (status: string) => transitionOrderStatus(order.orderNo, { status }, { userId: a.id, role: 'admin' });
+  await move('processing');
+  const update = ProductModel.collection.updateOne.bind(ProductModel.collection);
+  let modified = 0;
+  const writes = t.mock.method(ProductModel.collection, 'updateOne', async (...args: Parameters<typeof update>) => {
+    if (modified) throw new Error('ship line 2');
+    const result = await update(...args);
+    modified = result.modifiedCount;
+    return result;
+  });
+  await assert.rejects(move('shipped'), /ship line 2/);
+  writes.mock.restore();
+  assert.equal(modified, 1);
+  for (const p of [a, b]) {
+    const current = await ProductModel.findById(p._id).orFail();
+    assert.deepEqual([current.stockOnHand, current.stockReserved, current.soldCount], [10, 2, 0]);
+    assert.equal(current.variants[0].stockReserved, 2);
+  }
+  const current = await OrderModel.findById(order.id).orFail();
+  assert.deepEqual([current.orderStatus, current.inventoryState], ['processing', 'reserved']);
+  assert.equal(await OrderStatusEventModel.countDocuments({ orderId: order.id, toStatus: 'shipped' }), 0);
+  await OrderModel.updateOne({ _id: order.id }, { inventoryState: 'released' });
+  await assert.rejects(move('shipped'), { code: 'INVENTORY_CONFLICT' });
+  await assert.rejects(move('delivered'), { code: 'INVALID_STATUS_TRANSITION' });
+});
+
+test('cancelling an inactive variant preserves active totals and cannot release twice', async () => {
+  const { ProductModel } = await import('../../models/Product.js');
+  const { checkout, cancelLookupOrder } = await import('./order.service.js');
+  const { releaseStock } = await import('./inventory.js');
+  const product = await stockFixture('OLD');
+  const variantId = product.variants[0]._id;
+  const order = await checkout(null, {
+    paymentMethod: 'cod', shipping: SHIPPING, items: [{ productId: product.id, qty: 2 }],
+  });
+  const edited = await ProductModel.findById(product._id).orFail();
+  edited.variants[0].isActive = false;
+  edited.variants.push({ sku: 'NEW', label: 'New', stockOnHand: 4, price: 200_000 });
+  await edited.save();
+  await cancelLookupOrder({ orderNo: order.orderNo, shippingPhone: SHIPPING.phone });
+  await assert.rejects(releaseStock(product._id, 2, variantId), { code: 'INVENTORY_CONFLICT' });
+  const current = await ProductModel.findById(product._id).orFail();
+  assert.deepEqual([current.stockOnHand, current.stockReserved, current.availableStock], [4, 0, 4]);
+  assert.equal(current.variants[0].stockReserved, 0);
+});
+
+test('uncommitted pending order is invisible to cancellation and OrderItem failure leaves no reservation', async (t) => {
+  const { OrderModel } = await import('../../models/Order.js');
+  const { OrderItemModel } = await import('../../models/OrderItem.js');
+  const { checkout, cancelLookupOrder } = await import('./order.service.js');
+  const product = await stockFixture('PENDING');
+  const before = await OrderModel.countDocuments();
+  t.mock.method(OrderItemModel, 'insertMany', async (
+    [line]: { orderId: Types.ObjectId }[], { session }: { session: ClientSession },
+  ) => {
+    const pending = await OrderModel.findById(line.orderId).session(session).orFail();
+    assert.equal(pending.orderStatus, 'pending');
+    await assert.rejects(cancelLookupOrder({
+      orderNo: pending.orderNo, shippingPhone: SHIPPING.phone,
+    }), { code: 'NOT_FOUND' });
+    throw new Error('insert items');
+  });
+  await assert.rejects(checkout(null, {
+    paymentMethod: 'cod', shipping: SHIPPING, items: [{ productId: product.id, qty: 1 }],
+  }), /insert items/);
+  assert.equal(await OrderModel.countDocuments(), before);
+  assert.equal(await OrderItemModel.countDocuments({ productId: product.id }), 0);
+  const current = await product.$model().findById(product._id).orFail();
+  assert.deepEqual([current.stockReserved, current.availableStock], [0, 10]);
+});
+
+test('checkout and cancellation roll back coupon, ledger, events, stock and cart on write failures', async (t) => {
+  const { OrderModel } = await import('../../models/Order.js');
+  const { OrderItemModel } = await import('../../models/OrderItem.js');
+  const { OrderStatusEventModel } = await import('../../models/OrderStatusEvent.js');
+  const { LoyaltyLedgerEntryModel } = await import('../../models/LoyaltyLedgerEntry.js');
+  const { CouponModel } = await import('../../models/Coupon.js');
+  const { CouponCustomerUsageModel } = await import('../../models/CouponCustomerUsage.js');
+  const { CouponRedemptionModel } = await import('../../models/CouponRedemption.js');
+  const { PromotionModel } = await import('../../models/Promotion.js');
+  const { checkout, cancelCustomerOrder } = await import('./order.service.js');
+  const { transitionOrderStatus } = await import('./orderManagement.service.js');
+  const { appendEntry, aggregatePoints } = await import('../loyalty/loyalty.service.js');
+  const { addCartItem, getCart } = await import('../cart/cart.service.js');
+  const user = await customerFixture();
+  const product = await stockFixture('FAULT');
+  const promotion = await PromotionModel.create({
+    name: 'Fault', discountType: 'fixed_amount', discountValue: 1000,
+  });
+  const coupon = await CouponModel.create({ code: user.id, promotionId: promotion._id, usageLimitTotal: 1 });
+  const couponId = coupon._id;
+  await appendEntry({ userId: user.id, kind: 'adjustment', delta: 500 });
+  await addCartItem(user.id, { productId: product.id, qty: 1 });
+  const submit = () => checkout(user, {
+    paymentMethod: 'cod', shipping: SHIPPING, pointsToRedeem: 100, couponCode: coupon.code,
+  });
+  const events = await OrderStatusEventModel.countDocuments();
+  const fail = () => { throw new Error('injected write'); };
+  for (const collection of [
+    OrderStatusEventModel.collection, LoyaltyLedgerEntryModel.collection, CouponRedemptionModel.collection,
+  ]) {
+    const fault = t.mock.method(collection, 'insertOne', fail);
+    await assert.rejects(submit(), /injected write/);
+    fault.mock.restore();
+    assert.equal(await OrderModel.countDocuments({ userId: user.id }), 0);
+    assert.equal(await OrderItemModel.countDocuments({ productId: product.id }), 0);
+    assert.equal(await OrderStatusEventModel.countDocuments(), events);
+    assert.equal(await CouponRedemptionModel.countDocuments({ couponId }), 0);
+    assert.equal(await CouponCustomerUsageModel.countDocuments({ couponId }), 0);
+    assert.equal((await CouponModel.findById(couponId).orFail()).appliedCount ?? 0, 0);
+    assert.equal((await aggregatePoints(user.id)).balance, 500);
+    assert.equal((await product.$model().findById(product._id).orFail()).stockReserved, 0);
+    assert.equal((await getCart(user.id)).itemCount, 1);
+  }
+  const order = await submit();
+  await assert.rejects(submit(), { code: 'COUPON_USAGE_LIMIT_REACHED' });
+  await assert.rejects(checkout(user, {
+    paymentMethod: 'cod', shipping: SHIPPING, pointsToRedeem: 500,
+  }), { code: 'INSUFFICIENT_POINTS' });
+  const staff = { userId: product.id, role: 'admin' as const };
+  const move = (status: string) => transitionOrderStatus(order.orderNo, { status }, staff);
+  for (const cancel of [() => cancelCustomerOrder(user, order.orderNo, {}), () => move('cancelled')]) {
+    const fault = t.mock.method(LoyaltyLedgerEntryModel.collection, 'insertOne', fail);
+    await assert.rejects(cancel(), /injected write/);
+    fault.mock.restore();
+    const current = await OrderModel.findById(order.id).orFail();
+    assert.deepEqual([current.orderStatus, current.inventoryState], ['pending', 'reserved']);
+    assert.equal((await CouponModel.findById(couponId).orFail()).appliedCount, 1);
+    assert.equal((await CouponRedemptionModel.findOne({ couponId }).orFail()).status, 'applied');
+    assert.equal((await aggregatePoints(user.id)).balance, 400);
+    assert.equal((await product.$model().findById(product._id).orFail()).stockReserved, 1);
+    assert.equal(await OrderStatusEventModel.countDocuments({ orderId: order.id }), 1);
+  }
+  await move('processing');
+  await move('shipped');
+  const fault = t.mock.method(LoyaltyLedgerEntryModel.collection, 'insertOne', fail);
+  await assert.rejects(move('delivered'), /injected write/);
+  fault.mock.restore();
+  assert.equal((await OrderModel.findById(order.id).orFail()).orderStatus, 'shipped');
+  assert.equal(await OrderStatusEventModel.countDocuments({ orderId: order.id, toStatus: 'delivered' }), 0);
+  await move('delivered');
+  assert.equal(await LoyaltyLedgerEntryModel.countDocuments({ orderId: order.id, kind: 'accrual' }), 1);
 });

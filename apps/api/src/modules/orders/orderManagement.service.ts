@@ -1,3 +1,5 @@
+import type { ClientSession } from 'mongoose';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
 import { z } from 'zod';
 import {
   ORDER_STATUSES,
@@ -124,8 +126,8 @@ const paymentUpdateSchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
-async function findOrderByNo(orderNo: string) {
-  const order = await OrderModel.findOne({ orderNo: orderNo.toUpperCase() }).exec();
+async function findOrderByNo(orderNo: string, session: ClientSession | null = null) {
+  const order = await OrderModel.findOne({ orderNo: orderNo.toUpperCase() }).session(session).exec();
   if (!order) {
     throw ApiError.notFound('Không tìm thấy đơn hàng');
   }
@@ -185,14 +187,6 @@ export async function getOrderForStaff(orderNo: string): Promise<StaffOrderDetai
   return toStaffOrderDetailDto(order, items, events, customer);
 }
 
-/**
- * Story 4.2 — the single order state machine. The conditional update on the
- * current status is the decision point: only one concurrent request can move
- * the order, so an invalid or lost race can never touch inventory. Only after
- * the status flips does the Epic 3 reservation marker apply its side effect
- * (`reserved -> deducted` on ship, `reserved -> released` on cancel), which is
- * itself a claim-before-work update — a crash under-applies, never doubles.
- */
 export async function transitionOrderStatus(
   orderNo: string,
   input: unknown,
@@ -200,91 +194,83 @@ export async function transitionOrderStatus(
 ): Promise<StaffOrderDetailDto> {
   const data = parseInput(statusUpdateSchema, input);
   const reason = data.reason ?? data.note ?? '';
-  const order = await findOrderByNo(orderNo);
+  await withMongoTransaction(async (session) => {
+    const order = await findOrderByNo(orderNo, session);
 
-  const fromStatus = order.orderStatus;
-  const toStatus = data.status;
-  if (!ORDER_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
-    throw new ApiError(400, 'INVALID_STATUS_TRANSITION', 'Không thể chuyển trạng thái đơn hàng', {
+    const fromStatus = order.orderStatus;
+    const toStatus = data.status;
+    if (!ORDER_STATUS_TRANSITIONS[fromStatus].includes(toStatus)) {
+      throw new ApiError(400, 'INVALID_STATUS_TRANSITION', 'Không thể chuyển trạng thái đơn hàng', {
+        fromStatus,
+        toStatus,
+      });
+    }
+
+    const updateSet: Record<string, unknown> = { orderStatus: toStatus };
+    if (toStatus === 'shipped') {
+      if (data.carrierName !== undefined) updateSet.carrierName = data.carrierName;
+      if (data.trackingCode !== undefined) updateSet.trackingCode = data.trackingCode;
+    }
+
+    const moved = await OrderModel.updateOne(
+      { _id: order._id, orderStatus: fromStatus },
+      { $set: updateSet },
+      { session },
+    ).exec();
+    if (moved.modifiedCount !== 1) {
+      throw new ApiError(409, 'ORDER_STATE_CHANGED', 'Đơn hàng vừa được cập nhật bởi người khác', {
+        fromStatus,
+        toStatus,
+      });
+    }
+
+    if (toStatus === 'shipped') {
+      if (!(await consumeOrderReservation(order._id, session))) {
+        throw new ApiError(409, 'INVENTORY_CONFLICT', 'Đơn hàng không còn giữ kho');
+      }
+    } else if (toStatus === 'delivered') {
+      if (order.inventoryState !== 'deducted') {
+        throw new ApiError(409, 'INVENTORY_CONFLICT', 'Đơn hàng chưa xuất kho');
+      }
+      await accrueForOrder(order, actor, session);
+    } else if (toStatus === 'cancelled') {
+      if (!(await releaseOrderReservation(order._id, session))) {
+        throw new ApiError(409, 'INVENTORY_CONFLICT', 'Đơn hàng không còn giữ kho');
+      }
+      await releaseCouponRedemption(order._id, 'cancel', session);
+      await refundPointsForOrder(order, actor, session);
+    }
+
+    await new OrderStatusEventModel({
+      orderId: order._id,
       fromStatus,
       toStatus,
-    });
-  }
+      changedBy: actor.userId,
+      reason,
+    }).save({ session });
 
-  const updateSet: Record<string, unknown> = { orderStatus: toStatus };
-  if (toStatus === 'shipped') {
-    if (data.carrierName !== undefined) updateSet.carrierName = data.carrierName;
-    if (data.trackingCode !== undefined) updateSet.trackingCode = data.trackingCode;
-  }
-
-  const moved = await OrderModel.updateOne(
-    { _id: order._id, orderStatus: fromStatus },
-    { $set: updateSet },
-  ).exec();
-  if (moved.modifiedCount !== 1) {
-    throw new ApiError(409, 'ORDER_STATE_CHANGED', 'Đơn hàng vừa được cập nhật bởi người khác', {
-      fromStatus,
-      toStatus,
-    });
-  }
-
-  if (toStatus === 'shipped') {
-    try {
-      await consumeOrderReservation(order._id);
-    } catch (error) {
-      const revertSet: Record<string, unknown> = { orderStatus: fromStatus };
-      if (data.carrierName !== undefined) revertSet.carrierName = order.carrierName ?? '';
-      if (data.trackingCode !== undefined) revertSet.trackingCode = order.trackingCode ?? '';
-      await OrderModel.updateOne(
-        { _id: order._id, orderStatus: toStatus },
-        { $set: revertSet },
-      ).exec();
-      throw error;
+    const previousValue: Record<string, unknown> = { orderStatus: fromStatus };
+    const nextValue: Record<string, unknown> = { orderStatus: toStatus };
+    if (toStatus === 'shipped') {
+      if (data.carrierName !== undefined) {
+        previousValue.carrierName = order.carrierName ?? '';
+        nextValue.carrierName = data.carrierName;
+      }
+      if (data.trackingCode !== undefined) {
+        previousValue.trackingCode = order.trackingCode ?? '';
+        nextValue.trackingCode = data.trackingCode;
+      }
     }
-  } else if (toStatus === 'delivered') {
-    // Story 5.3 — loyalty accrual runs once per order at `delivered` (FR-18.2).
-    // Duplicate-key replay is a silent no-op inside accrueForOrder.
-    if (order.userId) {
-      await accrueForOrder(order, actor);
-    }
-  } else if (toStatus === 'cancelled') {
-    await releaseOrderReservation(order._id);
-    // Epic 9 — pre-shipment cancel frees the coupon usage limits via the
-    // claim-before-work `applied → released` flip; no coupon is a no-op.
-    await releaseCouponRedemption(order._id);
-    // Story 5.4 — refund redeemed loyalty points once per cancelled pre-shipment order.
-    await refundPointsForOrder(order, actor);
-  }
 
-  await OrderStatusEventModel.create({
-    orderId: order._id,
-    fromStatus,
-    toStatus,
-    changedBy: actor.userId,
-    reason,
-  });
-
-  const previousValue: Record<string, unknown> = { orderStatus: fromStatus };
-  const nextValue: Record<string, unknown> = { orderStatus: toStatus };
-  if (toStatus === 'shipped') {
-    if (data.carrierName !== undefined) {
-      previousValue.carrierName = order.carrierName ?? '';
-      nextValue.carrierName = data.carrierName;
-    }
-    if (data.trackingCode !== undefined) {
-      previousValue.trackingCode = order.trackingCode ?? '';
-      nextValue.trackingCode = data.trackingCode;
-    }
-  }
-
-  await recordAudit({
-    actor,
-    action: 'order.status_change',
-    entityType: 'order',
-    entityId: order._id,
-    previousValue,
-    nextValue,
-    note: reason,
+    await recordAudit({
+      actor,
+      action: 'order.status_change',
+      entityType: 'order',
+      entityId: order._id,
+      previousValue,
+      nextValue,
+      note: reason,
+    }, session);
   });
 
   return getOrderForStaff(orderNo);

@@ -36,7 +36,7 @@ orderRouter.post(
   requireGuestOrCustomer,
   orderCreateRateLimiter,
   asyncHandler(async (req, res) => {
-    res.status(201).json({ data: await checkout(req.authUser ?? null, req.body) });
+    res.status(201).json({ data: await checkout(req.authUser ?? null, req.body, req.get('Idempotency-Key')) });
   }),
 );
 

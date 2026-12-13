@@ -14,8 +14,8 @@ export function previewOrder(
   return apiRequest<OrderPreview>('POST', '/orders/preview', { body: input });
 }
 
-export function createOrder(input: CheckoutInput): Promise<{ data: OrderDetail }> {
-  return apiRequest<OrderDetail>('POST', '/orders', { body: input });
+export function createOrder(input: CheckoutInput, idempotencyKey: string): Promise<{ data: OrderDetail }> {
+  return apiRequest<OrderDetail>('POST', '/orders', { body: input, idempotencyKey });
 }
 
 export async function fetchOrders(

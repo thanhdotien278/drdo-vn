@@ -191,3 +191,24 @@ test('FE-11 drawer quantity change replaces the discounted preview', async () =>
   assert.deepEqual(JSON.parse(previews.at(-1)!), {});
   assert.equal(root.root.findByProps({ id: 'coupon-code' }).props.value, '');
 });
+
+test('BE-09 checkout retries reuse the request key until the cart changes', async (t) => {
+  await checkout();
+  const keys: (string | null)[] = [];
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith('/orders')) return original(url, init);
+    keys.push(new Headers(init?.headers).get('Idempotency-Key'));
+    return new Response(null, { status: 503 });
+  };
+  const submit = () => act(async () => root.root.findByType('form').props.onSubmit(event));
+  await submit();
+  await submit();
+  assert.ok(keys[0]);
+  assert.equal(keys[1], keys[0]);
+  await act(async () => cart.setCart({ ...cart.cart!, items: [{ ...cart.cart!.items[0], qty: 2 }] }));
+  await submit();
+  assert.ok(keys[2]);
+  assert.notEqual(keys[2], keys[0]);
+});

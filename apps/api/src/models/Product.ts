@@ -133,12 +133,13 @@ productSchema.pre('validate', function syncDerivedFields(next) {
     );
   }
 
-  this.stockOnHand = sourceVariants.reduce((sum, variant) => sum + (variant.stockOnHand ?? 0), 0);
-  this.stockReserved = sourceVariants.reduce(
+  // Inactive variants retain their reservations but contribute no sellable inventory.
+  this.stockOnHand = activeVariants.reduce((sum, variant) => sum + (variant.stockOnHand ?? 0), 0);
+  this.stockReserved = activeVariants.reduce(
     (sum, variant) => sum + (variant.stockReserved ?? 0),
     0,
   );
-  this.availableStock = sourceVariants.reduce(
+  this.availableStock = activeVariants.reduce(
     (sum, variant) => sum + (variant.availableStock ?? 0),
     0,
   );

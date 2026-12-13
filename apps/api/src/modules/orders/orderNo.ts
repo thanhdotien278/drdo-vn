@@ -1,3 +1,4 @@
+import type { ClientSession } from 'mongoose';
 import { OrderCounterModel } from '../../models/OrderCounter.js';
 
 const ORDER_NO_TIME_ZONE = 'Asia/Ho_Chi_Minh';
@@ -25,15 +26,15 @@ export function orderDayKey(now: Date = new Date()): string {
  * per-day sequence starting at 0001 and resetting when the day rolls
  * over. The sequence is claimed with a single atomic
  * findOneAndUpdate($inc, upsert) on `ordercounters`, so concurrent
- * checkouts can never draw the same number; a sequence value burned by a
- * later-failing checkout is simply a gap, never a duplicate.
+ * checkouts can never draw the same number. A failed transaction rolls
+ * back its sequence increment along with the order.
  */
-export async function nextOrderNo(now: Date = new Date()): Promise<string> {
+export async function nextOrderNo(now: Date = new Date(), session?: ClientSession): Promise<string> {
   const key = orderDayKey(now);
   const counter = await OrderCounterModel.findOneAndUpdate(
     { key },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true },
+    { new: true, upsert: true, session },
   ).exec();
   return `DRD-${key}-${String(counter!.seq).padStart(4, '0')}`;
 }

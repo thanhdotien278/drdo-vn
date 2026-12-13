@@ -440,8 +440,8 @@ async function assertCodeAvailable(code: string, excludeId?: Types.ObjectId): Pr
   }
 }
 
-async function usageCountFor(couponId: Types.ObjectId): Promise<number> {
-  return CouponRedemptionModel.countDocuments({ couponId, status: 'applied' }).exec();
+async function usageCountFor(couponId: Types.ObjectId, session: ClientSession | null = null): Promise<number> {
+  return CouponRedemptionModel.countDocuments({ couponId, status: 'applied' }).session(session).exec();
 }
 
 export async function createAdminCoupon(
@@ -668,6 +668,41 @@ export interface ResolvedCoupon {
   snapshot: OrderCouponSnapshot;
 }
 
+export async function assertCouponUsage(
+  source: CouponDocument | string,
+  userId: ResolveCouponInput['userId'],
+  session: ClientSession | null,
+): Promise<void> {
+  const coupon = typeof source === 'string'
+    ? await CouponModel.findOne({ code: source.trim().toUpperCase(), isActive: true, isDeleted: false }).session(session)
+    : source;
+  if (!coupon) return;
+  // Advisory for preview. The transaction enforces both limits again.
+  if (coupon.usageLimitTotal != null) {
+    const used = await usageCountFor(coupon._id, session);
+    if (used >= coupon.usageLimitTotal) {
+      throw new ApiError(400, 'COUPON_USAGE_LIMIT_REACHED', 'Mã giảm giá đã hết lượt sử dụng');
+    }
+  }
+  if (coupon.usageLimitPerCustomer != null) {
+    if (userId == null) {
+      throw new ApiError(
+        400,
+        'COUPON_CUSTOMER_LIMIT_REACHED',
+        'Vui lòng đăng nhập để sử dụng mã giới hạn lượt mỗi khách',
+      );
+    }
+    const used = await CouponRedemptionModel.countDocuments({
+      couponId: coupon._id,
+      userId,
+      status: 'applied',
+    }).session(session).exec();
+    if (used >= coupon.usageLimitPerCustomer) {
+      throw new ApiError(400, 'COUPON_CUSTOMER_LIMIT_REACHED', 'Bạn đã dùng hết lượt của mã này');
+    }
+  }
+}
+
 /**
  * The single validation entry shared by `checkout` and `previewOrder` — the
  * preview must agree with the resulting order (QA §14.6). Rejection order and
@@ -675,18 +710,18 @@ export interface ResolvedCoupon {
  * NOT_FOUND → INACTIVE → NOT_STARTED → EXPIRED → TIER_INELIGIBLE →
  * MIN_ORDER_NOT_MET → NOT_APPLICABLE → USAGE_LIMIT → CUSTOMER_LIMIT.
  */
-export async function resolveCoupon(input: ResolveCouponInput): Promise<ResolvedCoupon> {
+export async function resolveCoupon(input: ResolveCouponInput, session: ClientSession | null = null): Promise<ResolvedCoupon> {
   const code = input.code.trim().toUpperCase();
 
   // Soft-deleted coupons carry a `--del-<ts>` suffix, so they never match —
   // indistinguishable from unknown codes by design. The `isDeleted` check is
   // defensive cover for rows deleted without the suffix (manual DB edits).
-  const coupon = await CouponModel.findOne({ code }).exec();
+  const coupon = await CouponModel.findOne({ code }).session(session).exec();
   if (!coupon || coupon.isDeleted) {
     throw new ApiError(400, 'COUPON_NOT_FOUND', 'Mã giảm giá không tồn tại');
   }
 
-  const promotion = await PromotionModel.findById(coupon.promotionId).exec();
+  const promotion = await PromotionModel.findById(coupon.promotionId).session(session).exec();
   if (!coupon.isActive || !promotion || promotion.isDeleted || !promotion.isActive) {
     // A disabled/deleted promotion is indistinguishable from a dead coupon.
     throw new ApiError(400, 'COUPON_INACTIVE', 'Mã giảm giá không còn hiệu lực');
@@ -718,30 +753,7 @@ export async function resolveCoupon(input: ResolveCouponInput): Promise<Resolved
     throw new ApiError(400, 'COUPON_NOT_APPLICABLE', 'Mã giảm giá không áp dụng cho giỏ hàng này');
   }
 
-  // Advisory for preview. The transaction enforces both limits again.
-  if (coupon.usageLimitTotal != null) {
-    const used = await usageCountFor(coupon._id);
-    if (used >= coupon.usageLimitTotal) {
-      throw new ApiError(400, 'COUPON_USAGE_LIMIT_REACHED', 'Mã giảm giá đã hết lượt sử dụng');
-    }
-  }
-  if (coupon.usageLimitPerCustomer != null) {
-    if (input.userId == null) {
-      throw new ApiError(
-        400,
-        'COUPON_CUSTOMER_LIMIT_REACHED',
-        'Vui lòng đăng nhập để sử dụng mã giới hạn lượt mỗi khách',
-      );
-    }
-    const used = await CouponRedemptionModel.countDocuments({
-      couponId: coupon._id,
-      userId: input.userId,
-      status: 'applied',
-    }).exec();
-    if (used >= coupon.usageLimitPerCustomer) {
-      throw new ApiError(400, 'COUPON_CUSTOMER_LIMIT_REACHED', 'Bạn đã dùng hết lượt của mã này');
-    }
-  }
+  await assertCouponUsage(coupon, input.userId, session);
 
   const discountAmount = computeDiscount(promotion, base);
   return {
@@ -835,8 +847,9 @@ export async function claimCouponRedemption(
   applied: ResolvedCoupon,
   order: { _id: Types.ObjectId; orderNo: string },
   userId: string | null,
+  outer?: ClientSession,
 ): Promise<void> {
-  await withMongoTransaction(async (session) => {
+  const work = async (session: ClientSession) => {
     const couponId = applied.coupon._id;
     await changeUsage(couponId, userId, 1, session);
     await new CouponRedemptionModel({
@@ -848,14 +861,16 @@ export async function claimCouponRedemption(
       code: applied.coupon.code,
       discountAmount: applied.discountAmount,
     }).save({ session });
-  });
+  };
+  return outer ? work(outer) : withMongoTransaction(work);
 }
 
 export async function releaseCouponRedemption(
   orderId: Types.ObjectId | string,
   mode: 'cancel' | 'rollback' = 'cancel',
+  outer?: ClientSession,
 ): Promise<void> {
-  await withMongoTransaction(async (session) => {
+  const work = async (session: ClientSession) => {
     const row = await CouponRedemptionModel.findOne({ orderId, status: 'applied' }).session(session);
     if (!row) return;
     await changeUsage(row.couponId, row.userId ?? null, -1, session);
@@ -866,5 +881,6 @@ export async function releaseCouponRedemption(
       row.releasedAt = new Date();
       await row.save({ session });
     }
-  });
+  };
+  return outer ? work(outer) : withMongoTransaction(work);
 }

@@ -10,7 +10,7 @@ export interface CartItemProductDto {
   sku: string;
   imageUrl: string;
   imageAlt: string;
-  /** Current live price — the cart line itself uses the stored snapshot. */
+  /** Current live price used for checkout. */
   effectivePrice: number;
   availableStock: number;
   inStock: boolean;
@@ -24,6 +24,8 @@ export interface CartItemDto {
   variantLabel: string;
   product: CartItemProductDto | null;
   qty: number;
+  unitPriceSnapshot: number;
+  priceChanged: boolean;
   unitPrice: number;
   lineTotal: number;
 }
@@ -47,9 +49,9 @@ export function toCartItemDto(
   item: CartItemDocument,
   product: ProductDocument | null,
 ): CartItemDto {
-  const unitPrice = item.unitPriceSnapshot;
   const image = product ? primaryImage(product) : undefined;
   const variant = product ? findVariant(product, item.variantId) : undefined;
+  const unitPrice = variant?.effectivePrice ?? variant?.price ?? item.unitPriceSnapshot;
   const availableStock = variant
     ? Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0))
     : 0;
@@ -61,6 +63,8 @@ export function toCartItemDto(
     variantId,
     variantLabel,
     qty: item.qty,
+    unitPriceSnapshot: item.unitPriceSnapshot,
+    priceChanged: unitPrice !== item.unitPriceSnapshot,
     unitPrice,
     lineTotal: unitPrice * item.qty,
     product: product
@@ -89,6 +93,8 @@ export function toCartDto(cartId: string, items: CartItemDto[]): CartDto {
     id: cartId,
     items,
     itemCount: items.reduce((sum, item) => sum + item.qty, 0),
-    subtotal: items.reduce((sum, item) => sum + item.lineTotal, 0),
+    subtotal: items.reduce((sum, { product, qty, lineTotal }) => {
+      return product?.purchasable && qty <= product.availableStock ? sum + lineTotal : sum;
+    }, 0),
   };
 }

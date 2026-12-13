@@ -1,3 +1,4 @@
+import type { ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { DEFAULT_SHIPPING_FEE_VND, SiteSettingModel } from '../../models/SiteSetting.js';
@@ -180,8 +181,8 @@ function toAuditValue(dto: AdminShopSettingsDto): Record<string, unknown> {
   };
 }
 
-export async function getShopSettings(): Promise<ShopSettingsDto> {
-  const doc = await SiteSettingModel.findOne({ key: 'default' }).lean();
+export async function getShopSettings(session: ClientSession | null = null): Promise<ShopSettingsDto> {
+  const doc = await SiteSettingModel.findOne({ key: 'default' }).session(session).lean();
   return toSettingsDto(doc);
 }
 

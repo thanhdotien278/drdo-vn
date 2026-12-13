@@ -8,15 +8,15 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 
 ## 1. Tổng quan tiến độ
 
-- **Tổng số finding sau khi gộp trùng**: **70 finding** (**16 `DONE`**, **54 `OPEN`**) + **2 hạng mục kiểm chứng cuối** (`SEC-02`, `UI-06`).
-- **Đã hoàn tất**: `UI-01` → `UI-04` (commit `d56486f`, Pass 7 Runtime UI), 7 mục Batch 1 và 5 mục Batch 2A (mục 5).
+- **Tổng số finding sau khi gộp trùng**: **70 finding** (**25 `DONE`**, **45 `OPEN`**) + **2 hạng mục kiểm chứng cuối** (`SEC-02`, `UI-06`).
+- **Đã hoàn tất**: `UI-01` → `UI-04` (commit `d56486f`, Pass 7 Runtime UI), 7 mục Batch 1, 5 mục Batch 2A và 9 mục Batch 2B (mục 5).
 
 | Batch | Phạm vi | Số mục | Trạng thái | Điều kiện tiên quyết |
 | --- | --- | ---: | --- | --- |
 | Đã hoàn thành | Pass 7 (`UI-01` → `UI-04`) | 4 | **DONE** | — |
 | **Batch 1** | FE ↔ BE P0/P1 sống còn (Pass 4 + P0/P1 Pass 5) | 7 | **DONE (13/12/2026)** | — |
 | **Batch 2A** | Backend Loyalty & Coupon Concurrency (Pass 2) | 5 | **DONE (13/12/2026)** | MongoDB Replica Set `rs0` (dev/test/CI) |
-| **Batch 2B** | Backend Checkout, Inventory & Cart Concurrency (Pass 2) | 9 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
+| **Batch 2B** | Backend Checkout, Inventory & Cart Concurrency (Pass 2) | 9 | **DONE (13/12/2026)** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
 | **Batch 3** | Backend Modules phụ, Dữ liệu & Nginx (Pass 3 + Pass 1) | 19 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
 | **Batch 4A** | Frontend UI Kit & Storefront còn lại (Pass 4 P2 + Pass 5 + Pass 6 UI Kit) | 17 | **OPEN** | Sau Batch 1 |
 | **Batch 4B** | Frontend Admin & Employee Portal (Pass 6) | 8 | **OPEN** | Sau Batch 4A (tận dụng `Dialog`/`useAsync`) |
@@ -92,15 +92,17 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 
 | ID | Mức độ | Hạng mục | Nguồn | Trạng thái | Vị trí chính |
 | --- | --- | --- | --- | --- | --- |
-| `BE-06` | P0 | Hủy đơn khi checkout chưa hoàn tất có thể hoàn kho hai lần (`stockReserved < 0`, `availableStock` tăng ảo) | `pass-2` (`F02`) | **OPEN** | `apps/api/src/modules/orders/order.service.ts`, `inventory.ts` |
-| `BE-07` | P0 | Lỗi giữa quá trình xuất kho có thể khiến đơn `shipped`/`delivered` nhưng tồn kho chưa trừ đủ | `pass-2` (`F03`) | **OPEN** | `apps/api/src/modules/orders/inventory.ts`, `orderManagement.service.ts` |
-| `BE-08` | P1 | Rollback checkout chỉ mang tính best-effort (nuốt lỗi `.catch(() => undefined)`, thiếu crash recovery) + sửa test rollback giả ở `checkout.test.ts:982` | `pass-2` (`F05`) | **OPEN** | `apps/api/src/modules/orders/order.service.ts`, `checkout.test.ts` |
-| `BE-09` | P1 | Checkout đồng thời tạo đơn trùng (thiếu `Idempotency-Key`) và `deleteMany({ cartId })` làm mất sản phẩm khách vừa thêm | `pass-2` (`F06`) | **OPEN** | `apps/api/src/modules/orders/order.service.ts` |
-| `BE-10` | P1 | Hủy đơn hoặc giao thành công nhưng thiếu hoàn điểm, cộng điểm hoặc hoàn coupon nếu bước giữa thất bại | `pass-2` (`F07`) | **OPEN** | `apps/api/src/modules/orders/orderManagement.service.ts`, `order.service.ts` |
-| `BE-11` | P1 | Gộp giỏ đồng thời từ nhiều tab làm mất số lượng hoặc lỗi `E11000` | `pass-2` (`F08`) | **OPEN** | `apps/api/src/modules/cart/cart.service.ts` |
-| `BE-12` | P2 | Tổng tiền giỏ hàng dùng `unitPriceSnapshot` và cộng cả item không còn mua được, lệch với checkout | `pass-2` (`F12`) | **OPEN** | `apps/api/src/modules/cart/cart.dto.ts`, `cart.service.ts` |
-| `BE-13` | P2 | Giới hạn `999` sản phẩm bị vượt qua sau khi cộng gộp (cart & guest checkout nhiều dòng trùng) | `pass-2` (`F13`) | **OPEN** | `apps/api/src/modules/cart/cart.service.ts`, `modules/orders/order.service.ts` |
-| `BE-14` | P2 | Tổng tồn kho sản phẩm có thể sai khi biến thể đang giữ kho bị vô hiệu hóa | `pass-2` (`F14`) | **OPEN** | `apps/api/src/models/Product.ts`, `modules/orders/inventory.ts` |
+| `BE-06` | P0 | Hủy đơn khi checkout chưa hoàn tất có thể hoàn kho hai lần (`stockReserved < 0`, `availableStock` tăng ảo) | `pass-2` (`F02`) | **DONE (13/12/2026)** | `orders/order.service.ts`, `orders/orderNo.ts`, `orders/inventory.ts`, `cart/cart.service.ts`, `settings/settings.service.ts`, `promotions/promotion.service.ts`, `loyalty/loyalty.service.ts` · 20 checkout tranh 1 sản phẩm tạo 1 đơn, còn 0 khả dụng. Hủy trước commit trả 404. Hoàn quá lượng đã giữ bị chặn. Khi giỏ vừa được dọn, yêu cầu đến muộn vẫn nhận lỗi hết lượt coupon hoặc thiếu điểm nếu ưu đãi đã dùng hết. |
+| `BE-07` | P0 | Lỗi giữa quá trình xuất kho có thể khiến đơn `shipped`/`delivered` nhưng tồn kho chưa trừ đủ | `pass-2` (`F03`) | **DONE (13/12/2026)** | `orders/inventory.ts`, `orders/orderManagement.service.ts` · Lỗi xuất dòng 2 hoàn tác dòng 1, giữ `processing` và `reserved`. Từ chối xuất khi không claim được kho. |
+| `BE-08` | P1 | Rollback checkout chỉ mang tính best-effort (nuốt lỗi `.catch(() => undefined)`, thiếu crash recovery) + sửa test rollback giả ở `checkout.test.ts:982` | `pass-2` (`F05`) | **DONE (13/12/2026)** | `orders/order.service.ts`, `orders/checkout.test.ts`, `loyalty/loyalty.service.ts` · Xác nhận dòng 1 ghi thành công trước khi dòng 2 thất bại. Lỗi OrderItem, sự kiện, coupon hoặc điểm không để lại đơn hay giữ kho. |
+| `BE-09` | P1 | Checkout đồng thời tạo đơn trùng (thiếu `Idempotency-Key`) và `deleteMany({ cartId })` làm mất sản phẩm khách vừa thêm | `pass-2` (`F06`) | **DONE (13/12/2026)** | `models/Order.ts`, `orders/order.routes.ts`, `orders/order.service.ts`, `cart/cart.service.ts`, web `api/client.ts`, `api/orders.ts`, `pages/CheckoutPage.tsx`, `cart/session.test.ts` · Guest và customer gửi trùng nhận cùng đơn. Giữ B và phần A thêm trong lúc checkout. Web dùng lại key sau 503. |
+| `BE-10` | P1 | Hủy đơn hoặc giao thành công nhưng thiếu hoàn điểm, cộng điểm hoặc hoàn coupon nếu bước giữa thất bại | `pass-2` (`F07`) | **DONE (13/12/2026)** | `orders/orderManagement.service.ts`, `orders/order.service.ts`, `orders/inventory.ts`, `promotions/promotion.service.ts`, `loyalty/loyalty.service.ts` · Lỗi hoàn điểm khi khách hoặc nhân viên hủy giữ nguyên kho, coupon và trạng thái. Lỗi tích điểm giữ `shipped`, thử lại tích đúng một lần. Thông báo sau commit. |
+| `BE-11` | P1 | Gộp giỏ đồng thời từ nhiều tab làm mất số lượng hoặc lỗi `E11000` | `pass-2` (`F08`) | **DONE (13/12/2026)** | `cart/cart.service.ts` · 25 request đồng thời gộp thành 25 sản phẩm, không lỗi `E11000`. Kiểm tra cả `clampToStock`. |
+| `BE-12` | P2 | Tổng tiền giỏ hàng dùng `unitPriceSnapshot` và cộng cả item không còn mua được, lệch với checkout | `pass-2` (`F12`) | **DONE (13/12/2026)** | `cart/cart.dto.ts`, `cart/cart.service.ts` · Tính theo giá mới 150.000đ, trả `unitPriceSnapshot` và `priceChanged`, loại dòng ngừng bán khỏi tổng. |
+| `BE-13` | P2 | Giới hạn `999` sản phẩm bị vượt qua sau khi cộng gộp (cart & guest checkout nhiều dòng trùng) | `pass-2` (`F13`) | **DONE (13/12/2026)** | `cart/cart.service.ts`, `orders/order.service.ts` · Giỏ chấp nhận 999, từ chối thêm 1. Guest gửi 500 + 500 cùng biến thể bị chặn. |
+| `BE-14` | P2 | Tổng tồn kho sản phẩm có thể sai khi biến thể đang giữ kho bị vô hiệu hóa | `pass-2` (`F14`) | **DONE (13/12/2026)** | `models/Product.ts`, `orders/inventory.ts` · Hủy đơn của biến thể bị tắt trả lượng giữ về 0, tổng `stockOnHand/stockReserved/availableStock` của biến thể hoạt động vẫn là 4/0/4. |
+
+**Kiểm chứng Batch 2B ngày 13/12/2026** — PASS `npm run typecheck`, `npm run lint`, `npm run test` (241/241 API, 30/30 web), `npm run build`. MongoDB 8.0.10, replica set đơn nút `rs0` riêng, đặt cả `MONGODB_TEST_URI` và các biến theo bộ test. Chạy thêm `promotions.test.ts` 3 lần, mỗi lần 22/22 PASS. Bằng chứng trong `apps/api/src/modules/orders/checkout.test.ts` và `apps/web/src/cart/session.test.ts`. Đường dẫn API tính từ `apps/api/src/modules/`, riêng `models/` từ `apps/api/src/`. Đường dẫn web từ `apps/web/src/`. Chưa chạy E2E hoặc GitHub Actions. Khi triển khai cần unique sparse index `Order.idempotencyKey`.
 
 ### Batch 3 — Backend Modules phụ, Dữ liệu & Deploy (Pass 3 + Pass 1)
 

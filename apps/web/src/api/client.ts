@@ -63,6 +63,7 @@ interface ApiEnvelope<T> {
 }
 
 interface ApiRequestOptions {
+  idempotencyKey?: string;
   params?: Record<string, string | number | undefined>;
   body?: unknown;
 }
@@ -157,6 +158,7 @@ export async function apiRequest<T>(
       credentials: 'include',
       headers: {
         Accept: 'application/json',
+        ...(options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
         ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },

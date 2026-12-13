@@ -140,6 +140,7 @@ export function CheckoutPage() {
   const [contactEmail, setContactEmail] = useState(user?.email ?? '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [notes, setNotes] = useState('');
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
   const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -262,27 +263,30 @@ export function CheckoutPage() {
       couponInput.trim() !== '' ? couponInput.trim() : appliedCoupon;
     setSubmitting(true);
     try {
-      const { data: order } = await createOrder(
-        isGuest
-          ? {
-              paymentMethod,
-              shipping,
-              contactEmail: contactEmail.trim() || undefined,
-              notesCustomer: notes.trim() || undefined,
-              couponCode: submittedCoupon ?? undefined,
-              items: guestItemsPayload,
-            }
-          : {
-              paymentMethod,
-              contactEmail: contactEmail.trim() || undefined,
-              notesCustomer: notes.trim() || undefined,
-              pointsToRedeem: submittedPoints > 0 ? submittedPoints : undefined,
-              couponCode: submittedCoupon ?? undefined,
-              ...(effectiveMode === 'saved' && effectiveAddressId
-                ? { addressId: effectiveAddressId }
-                : { shipping, saveAddress }),
-            },
-      );
+      const input = isGuest
+        ? {
+            paymentMethod,
+            shipping,
+            contactEmail: contactEmail.trim() || undefined,
+            notesCustomer: notes.trim() || undefined,
+            couponCode: submittedCoupon ?? undefined,
+            items: guestItemsPayload,
+          }
+        : {
+            paymentMethod,
+            contactEmail: contactEmail.trim() || undefined,
+            notesCustomer: notes.trim() || undefined,
+            pointsToRedeem: submittedPoints > 0 ? submittedPoints : undefined,
+            couponCode: submittedCoupon ?? undefined,
+            ...(effectiveMode === 'saved' && effectiveAddressId
+              ? { addressId: effectiveAddressId }
+              : { shipping, saveAddress }),
+          };
+      const signature = JSON.stringify([previewKey, input]);
+      if (attempt.current?.signature !== signature) {
+        attempt.current = { signature, key: crypto.randomUUID() };
+      }
+      const { data: order } = await createOrder(input, attempt.current.key);
       if (isGuest) {
         clearGuestCart();
         await refresh();

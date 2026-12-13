@@ -10,16 +10,14 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 export const ORDER_STATUSES = ['pending', 'processing', 'shipped', 'delivered', 'cancelled'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-/**
- * Exactly-once marker for inventory side effects (ADR-0011): claimed by a
- * conditional update before the work so a crash under-applies instead of
- * double-deducting.
- */
+/** Claimed in the same transaction as the order status and all inventory writes. */
 export const INVENTORY_STATES = ['reserved', 'deducted', 'released'] as const;
 export type InventoryState = (typeof INVENTORY_STATES)[number];
 
 const orderSchema = new Schema(
   {
+    idempotencyKey: { type: String, immutable: true },
+    requestHash: { type: String, immutable: true },
     orderNo: { type: String, required: true, unique: true, uppercase: true, trim: true, immutable: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     paymentMethod: { type: String, enum: PAYMENT_METHODS, required: true },
@@ -53,6 +51,7 @@ const orderSchema = new Schema(
   { timestamps: true },
 );
 
+orderSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 orderSchema.index({ userId: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
 orderSchema.index({ paymentStatus: 1, paidAt: -1 });

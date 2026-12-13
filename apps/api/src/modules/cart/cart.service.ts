@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { CartModel, type CartDocument } from '../../models/Cart.js';
 import { CartItemModel, type CartItemDocument } from '../../models/CartItem.js';
@@ -22,11 +22,16 @@ const updateItemSchema = z.object({
 
 /** Story 3.1 — the customer's single persistent cart, created lazily. */
 export async function getOrCreateCart(userId: string): Promise<CartDocument> {
-  return CartModel.findOneAndUpdate(
-    { userId },
-    { $setOnInsert: { userId } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
-  ).exec();
+  try {
+    return await CartModel.findOneAndUpdate(
+      { userId },
+      { $setOnInsert: { userId } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).exec();
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000) throw error;
+    return CartModel.findOne({ userId }).orFail();
+  }
 }
 
 function variantAvailableStock(variant: ProductVariant): number {
@@ -89,13 +94,13 @@ export async function getCart(userId: string): Promise<CartDto> {
   return buildCartDto(cart);
 }
 
-/** Shared with checkout: the raw cart document plus its item documents. */
+// A checkout read must not lock the cart while other tabs add items.
 export async function loadCartItems(
   userId: string,
-): Promise<{ cart: CartDocument; items: CartItemDocument[] }> {
-  const cart = await getOrCreateCart(userId);
-  const items = await CartItemModel.find({ cartId: cart._id }).exec();
-  return { cart, items };
+  session: ClientSession | null = null,
+): Promise<CartItemDocument[]> {
+  const cart = await CartModel.findOne({ userId }).session(session);
+  return cart ? CartItemModel.find({ cartId: cart._id }).session(session).exec() : [];
 }
 
 /**
@@ -113,30 +118,36 @@ export async function addCartItem(userId: string, input: unknown): Promise<CartD
   const product = purchasableProduct(await ProductModel.findById(data.productId).exec());
   const variant = resolveVariant(product, data.variantId);
 
-  const existing = await CartItemModel.findOne({
-    cartId: cart._id,
-    productId: product._id,
-    variantId: variant._id,
-  }).exec();
-  const nextQty = (existing?.qty ?? 0) + data.qty;
-  const availableStock = variantAvailableStock(variant);
-  const finalQty =
-    data.clampToStock && availableStock > 0 ? Math.min(nextQty, availableStock) : nextQty;
-  assertWithinStock(product, variant, finalQty);
+  const key = { cartId: cart._id, productId: product._id, variantId: variant._id };
+  const unitPriceSnapshot = variant.effectivePrice ?? variant.price;
+  const available = variantAvailableStock(variant);
+  const clamp = data.clampToStock && available > 0;
+  if (!clamp) assertWithinStock(product, variant, data.qty);
 
-  const unitPrice = variant.effectivePrice ?? variant.price;
-  if (existing) {
-    existing.qty = finalQty;
-    existing.unitPriceSnapshot = unitPrice;
-    await existing.save();
-  } else {
-    await CartItemModel.create({
-      cartId: cart._id,
-      productId: product._id,
-      variantId: variant._id,
-      qty: finalQty,
-      unitPriceSnapshot: unitPrice,
-    });
+  // A failed quantity guard also races an upsert against the unique line index.
+  const limit = clamp ? MAX_QTY_PER_ITEM : Math.min(available, MAX_QTY_PER_ITEM);
+  const filter = { ...key, qty: { $lte: limit - data.qty } };
+  const update = clamp
+    ? [{ $set: {
+        qty: { $min: [available, { $add: [{ $ifNull: ['$qty', 0] }, data.qty] }] },
+        unitPriceSnapshot,
+        addedAt: { $ifNull: ['$addedAt', '$$NOW'] },
+      } }]
+    : { $inc: { qty: data.qty }, $set: { unitPriceSnapshot } };
+  try {
+    await CartItemModel.updateOne(filter, update, { upsert: true });
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000) throw error;
+    const retry = await CartItemModel.updateOne(filter, update);
+    if (!retry.matchedCount) {
+      const item = await CartItemModel.findOne(key);
+      if ((item?.qty ?? 0) + data.qty > MAX_QTY_PER_ITEM) {
+        throw ApiError.badRequest('Số lượng tối đa là 999');
+      }
+      throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
+        productId: data.productId, variantId: String(variant._id), availableStock: available,
+      });
+    }
   }
 
   return buildCartDto(cart);

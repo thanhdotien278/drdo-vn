@@ -1,4 +1,6 @@
-import { Types } from 'mongoose';
+import { createHash } from 'node:crypto';
+import { withMongoTransaction } from '../../db/withMongoTransaction.js';
+import { Types, type ClientSession } from 'mongoose';
 import { z } from 'zod';
 import { AddressModel } from '../../models/Address.js';
 import { CartItemModel } from '../../models/CartItem.js';
@@ -18,7 +20,7 @@ import { parseInput } from '../../utils/validate.js';
 import { recordAudit } from '../audit/audit.service.js';
 import { createAddress } from '../addresses/address.service.js';
 import { loadCartItems } from '../cart/cart.service.js';
-import { releaseOrderReservation, releaseStock, reserveStock } from './inventory.js';
+import { releaseOrderReservation, reserveStock } from './inventory.js';
 import {
   toOrderDetailDto,
   toOrderListItemDto,
@@ -38,10 +40,10 @@ import {
   refundPointsForOrder,
   resolveEffectiveShipping,
   validateRedemption,
-  undoPointsRedemption,
   type EffectiveShippingResult,
 } from '../loyalty/loyalty.service.js';
 import {
+  assertCouponUsage,
   releaseCouponRedemption,
   resolveCoupon,
   claimCouponRedemption,
@@ -141,6 +143,7 @@ interface OrderLine {
 async function resolveShipping(
   user: UserDto | null,
   data: z.infer<typeof checkoutSchema>,
+  session: ClientSession,
 ): Promise<ShippingSnapshot> {
   if (!user) {
     if (data.addressId) {
@@ -163,7 +166,7 @@ async function resolveShipping(
     if (!Types.ObjectId.isValid(data.addressId)) {
       throw ApiError.notFound('Không tìm thấy địa chỉ đã lưu');
     }
-    const address = await AddressModel.findOne({ _id: data.addressId, userId: user.id }).exec();
+    const address = await AddressModel.findOne({ _id: data.addressId, userId: user.id }).session(session).exec();
     if (!address) {
       throw ApiError.notFound('Không tìm thấy địa chỉ đã lưu');
     }
@@ -249,9 +252,10 @@ function mergeRequestedItems(
  */
 async function buildOrderLines(
   rawItems: Array<{ productId: Types.ObjectId | string; variantId?: Types.ObjectId | string | null; qty: number }>,
+  session: ClientSession | null = null,
 ): Promise<{ lines: OrderLine[]; products: Map<string, ProductDocument> }> {
   const items = mergeRequestedItems(rawItems);
-  const products = await ProductModel.find({ _id: { $in: items.map((item) => item.productId) } }).exec();
+  const products = await ProductModel.find({ _id: { $in: items.map((item) => item.productId) } }).session(session).exec();
   const productById = new Map(products.map((product) => [String(product._id), product]));
 
   const lineByKey = new Map<string, { product: ProductDocument; variant: ProductVariant; qty: number }>();
@@ -275,6 +279,7 @@ async function buildOrderLines(
 
   const lines: OrderLine[] = [];
   for (const { product, variant, qty } of lineByKey.values()) {
+    if (qty > 999) throw ApiError.badRequest('Số lượng tối đa là 999');
     const availableStock = Math.max(0, (variant.stockOnHand ?? 0) - (variant.stockReserved ?? 0));
     if (qty > availableStock) {
       throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
@@ -301,40 +306,14 @@ async function buildOrderLines(
   return { lines, products: productById };
 }
 
-/** Story 3.3/3.6 — reserve each variant line atomically; on any failure release the rest. */
-async function reserveOrderStock(lines: OrderLine[]): Promise<void> {
-  const reserved: OrderLine[] = [];
-  try {
-    for (const line of lines) {
-      const ok = await reserveStock(line.productId, line.qty, line.variantId);
-      if (!ok) {
-        throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
-          productId: String(line.productId),
-          variantId: line.variantId ? String(line.variantId) : null,
-        });
-      }
-      reserved.push(line);
-    }
-  } catch (error) {
-    for (const line of reserved) {
-      await releaseStock(line.productId, line.qty, line.variantId).catch(() => undefined);
-    }
-    throw error;
-  }
-}
-
-async function undoOrderWrites(orderId: Types.ObjectId | undefined, lines: OrderLine[]): Promise<void> {
-  if (orderId) {
-    await OrderItemModel.deleteMany({ orderId }).catch(() => undefined);
-    await OrderStatusEventModel.deleteMany({ orderId }).catch(() => undefined);
-    // Epic 8 — a compensated order must not leave its redemption behind.
-    await undoPointsRedemption(orderId).catch(() => undefined);
-    // Epic 9 — same for the coupon redemption written inside the try block.
-    await releaseCouponRedemption(orderId, 'rollback').catch(() => undefined);
-    await OrderModel.deleteOne({ _id: orderId }).catch(() => undefined);
-  }
+async function reserveOrderStock(lines: OrderLine[], session: ClientSession): Promise<void> {
   for (const line of lines) {
-    await releaseStock(line.productId, line.qty, line.variantId).catch(() => undefined);
+    if (!(await reserveStock(line.productId, line.qty, line.variantId, session))) {
+      throw new ApiError(400, 'INSUFFICIENT_STOCK', 'Số lượng vượt quá tồn kho khả dụng', {
+        productId: String(line.productId),
+        variantId: line.variantId ? String(line.variantId) : null,
+      });
+    }
   }
 }
 
@@ -351,92 +330,94 @@ function computeShipping(
   });
 }
 
-/**
- * Story 3.4 — creates a pending/unpaid order from the current cart.
- * Story 3.6 — reserves stock without deducting stock on hand.
- *
- * No multi-document transaction (ADR-0011): reservations are atomic
- * conditional updates claimed before the order is written, and any failure
- * after that point compensates — the order document is removed and every
- * reservation released — so a failure can never leave an order without
- * reservation, a reservation without an order, or a half-cleared cart.
- */
-export async function checkout(user: UserDto | null, input: unknown): Promise<OrderDetailDto> {
+export async function checkout(user: UserDto | null, input: unknown, key?: string): Promise<OrderDetailDto> {
   const data = parseInput(checkoutSchema, input);
-  const shipping = await resolveShipping(user, data);
-
   if (!user && data.pointsToRedeem > 0) {
     throw ApiError.badRequest('Khách vãng lai không thể đổi điểm thưởng');
   }
-
-  let cartId: Types.ObjectId | null = null;
-  let rawItems: Array<{
-    productId: Types.ObjectId | string;
-    variantId?: Types.ObjectId | string | null;
-    qty: number;
-  }>;
-
-  if (user) {
-    const loaded = await loadCartItems(user.id);
-    cartId = loaded.cart._id;
-    rawItems = loaded.items;
-  } else {
-    rawItems = data.items ?? [];
+  if (key !== undefined && !/^[!-~]{1,128}$/.test(key)) {
+    throw ApiError.badRequest('Idempotency-Key không hợp lệ');
   }
+  const idempotencyKey = key ? `${user?.id ?? 'guest'}:${key}` : undefined;
+  const requestHash = key ? createHash('sha256').update(JSON.stringify(data)).digest('hex') : undefined;
 
-  if (rawItems.length === 0) {
-    throw new ApiError(400, 'CART_EMPTY', 'Giỏ hàng đang trống');
-  }
+  // Keep the original quantities across write-conflict retries, including concurrent adds.
+  let cartItems: Awaited<ReturnType<typeof loadCartItems>> | undefined;
+  const create = async (session: ClientSession) => {
+    if (idempotencyKey) {
+      const existing = await OrderModel.findOne({ idempotencyKey }).session(session);
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'Mã yêu cầu đã dùng cho đơn khác');
+        }
+        return { order: existing, replay: true as const };
+      }
+    }
+    const shipping = await resolveShipping(user, data, session);
+    if (user) cartItems ??= await loadCartItems(user.id, session);
+    const rawItems = cartItems ?? data.items ?? [];
+    if (rawItems.length === 0) {
+      // A concurrent checkout may already have spent the benefit and cleared the cart.
+      // Report the same rejection whether this request started before or after commit.
+      if (user && data.couponCode) await assertCouponUsage(data.couponCode, user.id, session);
+      if (user && data.pointsToRedeem > 0) {
+        const { balance } = await aggregatePoints(user.id, session);
+        if (data.pointsToRedeem > balance) {
+          throw new ApiError(400, 'INSUFFICIENT_POINTS', 'Số dư điểm không đủ');
+        }
+      }
+      throw new ApiError(400, 'CART_EMPTY', 'Giỏ hàng đang trống');
+    }
 
-  const { lines, products } = await buildOrderLines(rawItems);
+    const { lines, products } = await buildOrderLines(rawItems, session);
 
-  // Epic 8/9 — coupon and loyalty resolve BEFORE stock is reserved so a
-  // rejected coupon/redemption never leaks reservations. Totals ordering
-  // (Epic 8 contract): subtotal → coupon discountAmount → site/tier free
-  // shipping on (subtotal − discountAmount) → points capped by both
-  // 20% of subtotal and the remaining merchandise value.
-  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
-  const settings = await getShopSettings();
+    // Epic 8/9 — coupon and loyalty resolve BEFORE stock is reserved so a
+    // rejected coupon/redemption never leaks reservations. Totals ordering
+    // (Epic 8 contract): subtotal → coupon discountAmount → site/tier free
+    // shipping on (subtotal − discountAmount) → points capped by both
+    // 20% of subtotal and the remaining merchandise value.
+    const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+    const settings = await getShopSettings(session);
 
-  let loyaltyTierCode: string | null = null;
-  let tier: MembershipTierDocument | null = null;
+    let loyaltyTierCode: string | null = null;
+    let tier: MembershipTierDocument | null = null;
 
-  if (user) {
-    const loyaltyAccount = await getOrCreateAccount(user.id);
-    loyaltyTierCode = loyaltyAccount.tierCode;
-    tier = await getActiveTierByCode(loyaltyAccount.tierCode);
-  }
+    if (user) {
+      const loyaltyAccount = await getOrCreateAccount(user.id, session);
+      loyaltyTierCode = loyaltyAccount.tierCode;
+      tier = await getActiveTierByCode(loyaltyAccount.tierCode, session);
+    }
 
-  const applied = data.couponCode
-    ? await resolveCoupon({
-        code: data.couponCode,
-        userId: user ? user.id : null,
-        lines,
-        products,
-        tierCode: tier?.code,
-      })
-    : null;
+    const applied = data.couponCode
+      ? await resolveCoupon({
+          code: data.couponCode,
+          userId: user ? user.id : null,
+          lines,
+          products,
+          tierCode: tier?.code,
+        }, session)
+      : null;
 
-  const discountAmount = applied?.discountAmount ?? 0;
-  if (user && data.pointsToRedeem > 0) {
-    const { balance } = await aggregatePoints(user.id);
-    validateRedemption(data.pointsToRedeem, subtotal, balance, discountAmount);
-  }
-  const shippingFee = computeShipping(subtotal - discountAmount, settings, tier).shippingFee;
-  const totals = computeOrderTotals({
-    lineItems: lines,
-    discountAmount,
-    couponRef: applied?.snapshot ?? null,
-    shippingFee,
-    pointsRedeemed: data.pointsToRedeem,
-  });
+    const discountAmount = applied?.discountAmount ?? 0;
+    if (user && data.pointsToRedeem > 0) {
+      const { balance } = await aggregatePoints(user.id, session);
+      validateRedemption(data.pointsToRedeem, subtotal, balance, discountAmount);
+    }
+    const shippingFee = computeShipping(subtotal - discountAmount, settings, tier).shippingFee;
+    const totals = computeOrderTotals({
+      lineItems: lines,
+      discountAmount,
+      couponRef: applied?.snapshot ?? null,
+      shippingFee,
+      pointsRedeemed: data.pointsToRedeem,
+    });
 
-  await reserveOrderStock(lines);
+    await reserveOrderStock(lines, session);
 
-  let order: OrderDocument | null = null;
-  try {
-    order = await OrderModel.create({
-      orderNo: await nextOrderNo(),
+    const order = await new OrderModel({
+      idempotencyKey,
+      requestHash,
+      orderNo: await nextOrderNo(undefined, session),
       userId: user ? user.id : null,
       paymentMethod: data.paymentMethod,
       paymentStatus: 'unpaid',
@@ -455,31 +436,28 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
       contactEmail: shipping.contactEmail,
       notesCustomer: data.notesCustomer,
       createdBy: user ? user.id : null,
-    });
+    }).save({ session });
 
-    await OrderItemModel.insertMany(lines.map((line) => ({ orderId: order!._id, ...line })));
-    await OrderStatusEventModel.create({
-      orderId: order!._id,
+    const items = await OrderItemModel.insertMany(
+      lines.map((line) => ({ orderId: order._id, ...line })), { session },
+    );
+    const event = await new OrderStatusEventModel({
+      orderId: order._id,
       fromStatus: null,
       toStatus: 'pending',
       changedBy: user ? user.id : null,
       reason: 'Đặt hàng thành công',
-    });
-    // Epic 8 — redemption is deducted at order creation, inside the
-    // compensate-on-failure block; pre-shipment cancellations refund via refundPointsForOrder.
+    }).save({ session });
     if (user && data.pointsToRedeem > 0) {
       await redeemPoints({
         userId: user.id,
-        orderId: order!._id,
-        orderNo: order!.orderNo,
+        orderId: order._id,
+        orderNo: order.orderNo,
         points: data.pointsToRedeem,
-      });
+      }, session);
     }
-    // Epic 9 — one `applied` redemption per order; the unique orderId index
-    // makes a second coupon on the same order impossible, and
-    // `undoOrderWrites` removes it if anything below fails.
     if (applied) {
-      await claimCouponRedemption(applied, order!, user ? user.id : null);
+      await claimCouponRedemption(applied, order, user ? user.id : null, session);
     }
     await recordAudit({
       actor: user
@@ -487,18 +465,33 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
         : { userId: null, role: 'guest', label: shipping.fullName },
       action: 'order.create',
       entityType: 'order',
-      entityId: order!._id,
-      nextValue: { orderNo: order!.orderNo, orderStatus: 'pending', paymentStatus: 'unpaid' },
-    });
+      entityId: order._id,
+      nextValue: { orderNo: order.orderNo, orderStatus: 'pending', paymentStatus: 'unpaid' },
+    }, session);
 
-    // Story 3.4 — the cart clears only after the order exists (FR-06.7).
-    if (cartId) {
-      await CartItemModel.deleteMany({ cartId }).exec();
+    for (const item of cartItems ?? []) {
+      const filter = { _id: item._id, cartId: item.cartId };
+      const removed = await CartItemModel.deleteOne({ ...filter, qty: item.qty }, { session });
+      if (!removed.deletedCount) {
+        const reduced = await CartItemModel.updateOne(
+          { ...filter, qty: { $gt: item.qty } }, { $inc: { qty: -item.qty } }, { session },
+        );
+        if (!reduced.modifiedCount) {
+          throw new ApiError(409, 'CART_CHANGED', 'Giỏ hàng đã thay đổi, vui lòng kiểm tra lại');
+        }
+      }
     }
-  } catch (error) {
-    await undoOrderWrites(order?._id, lines);
+    return { detail: toOrderDetailDto(order, items, [event]), replay: false as const };
+  };
+
+  const result = await withMongoTransaction(create).catch((error) => {
+    // A first-account upsert or unique key race can abort without a transient label.
+    if (error.code === 11000 && (error.keyPattern?.userId || error.keyPattern?.idempotencyKey)) {
+      return withMongoTransaction(create);
+    }
     throw error;
-  }
+  });
+  if (result.replay) return loadOrderDetailDto(result.order);
 
   // FR-09.5 — "save this address" at checkout is best-effort: the order is
   // already committed, so a failure here must not roll it back. The first
@@ -517,9 +510,7 @@ export async function checkout(user: UserDto | null, input: unknown): Promise<Or
     }
   }
 
-  const orderItems = await OrderItemModel.find({ orderId: order!._id }).exec();
-  const events = await OrderStatusEventModel.find({ orderId: order!._id }).sort({ createdAt: 1 }).exec();
-  const detail = { ...toOrderDetailDto(order!, orderItems, events), addressSaved };
+  const detail = { ...result.detail, addressSaved };
   notifyNewOrder(detail);
   return detail;
 }
@@ -557,7 +548,7 @@ export async function previewOrder(user: UserDto | null, input: unknown): Promis
     productId: Types.ObjectId | string;
     variantId?: Types.ObjectId | string | null;
     qty: number;
-  }> = user ? (await loadCartItems(user.id)).items : (data.items ?? []);
+  }> = user ? await loadCartItems(user.id) : (data.items ?? []);
 
   if (rawItems.length === 0) {
     throw new ApiError(400, 'CART_EMPTY', 'Giỏ hàng đang trống');
@@ -676,53 +667,57 @@ async function findOrderByLookup(orderNoInput: string, shippingPhoneInput: strin
 }
 
 async function performSelfCancel(
-  order: OrderDocument,
+  filter: { orderNo: string; userId: string } | { orderNo: string; shippingPhone: string },
   reason: string,
   actor: { userId: string; email: string } | null,
 ): Promise<OrderDetailDto> {
-  if (order.orderStatus !== 'pending') {
-    throw ApiError.badRequest('Chỉ có thể tự hủy đơn hàng khi đơn đang ở trạng thái chờ xác nhận');
-  }
+  const updatedOrder = await withMongoTransaction(async (session) => {
+    const order = await OrderModel.findOne(filter).session(session);
+    if (!order) throw ApiError.notFound('Không tìm thấy đơn hàng');
+    const moved = await OrderModel.updateOne(
+      { _id: order._id, orderStatus: 'pending' },
+      { $set: { orderStatus: 'cancelled' } },
+      { session },
+    ).exec();
+    if (moved.modifiedCount !== 1) {
+      throw ApiError.badRequest('Chỉ có thể tự hủy đơn hàng khi đơn đang ở trạng thái chờ xác nhận');
+    }
 
-  const moved = await OrderModel.updateOne(
-    { _id: order._id, orderStatus: 'pending' },
-    { $set: { orderStatus: 'cancelled' } },
-  ).exec();
-  if (moved.modifiedCount !== 1) {
-    throw ApiError.badRequest('Chỉ có thể tự hủy đơn hàng khi đơn đang ở trạng thái chờ xác nhận');
-  }
+    if (!(await releaseOrderReservation(order._id, session))) {
+      throw new ApiError(409, 'INVENTORY_CONFLICT', 'Đơn hàng không còn giữ kho');
+    }
+    await releaseCouponRedemption(order._id, 'cancel', session);
+    await refundPointsForOrder(
+      order,
+      actor
+        ? { userId: actor.userId, role: 'customer', label: actor.email }
+        : { userId: null, role: 'guest', label: order.shippingPhone },
+      session,
+    );
 
-  await releaseOrderReservation(order._id);
-  await releaseCouponRedemption(order._id);
-  await refundPointsForOrder(
-    order,
-    actor
-      ? { userId: actor.userId, role: 'customer', label: actor.email }
-      : { userId: null, role: 'guest', label: order.shippingPhone },
-  );
+    await new OrderStatusEventModel({
+      orderId: order._id,
+      fromStatus: 'pending',
+      toStatus: 'cancelled',
+      changedBy: actor ? actor.userId : null,
+      reason,
+    }).save({ session });
 
-  await OrderStatusEventModel.create({
-    orderId: order._id,
-    fromStatus: 'pending',
-    toStatus: 'cancelled',
-    changedBy: actor ? actor.userId : null,
-    reason,
+    await recordAudit({
+      actor: actor
+        ? { userId: actor.userId, role: 'customer', label: actor.email }
+        : { userId: null, role: 'guest', label: order.shippingPhone },
+      action: 'order.status_change',
+      entityType: 'order',
+      entityId: order._id,
+      previousValue: { orderStatus: 'pending' },
+      nextValue: { orderStatus: 'cancelled' },
+      note: reason,
+    }, session);
+    return OrderModel.findById(order._id).session(session).orFail();
   });
 
-  await recordAudit({
-    actor: actor
-      ? { userId: actor.userId, role: 'customer', label: actor.email }
-      : { userId: null, role: 'guest', label: order.shippingPhone },
-    action: 'order.status_change',
-    entityType: 'order',
-    entityId: order._id,
-    previousValue: { orderStatus: 'pending' },
-    nextValue: { orderStatus: 'cancelled' },
-    note: reason,
-  });
-
-  const updatedOrder = await OrderModel.findById(order._id).exec();
-  const dto = await loadOrderDetailDto(updatedOrder ?? order);
+  const dto = await loadOrderDetailDto(updatedOrder);
   notifyCustomerOrderCancelled(dto, reason);
   return dto;
 }
@@ -746,8 +741,9 @@ export async function lookupPublicOrder(input: unknown): Promise<OrderDetailDto>
 /** Story 3.5 — guest self-cancel while pending (FR-07.3). */
 export async function cancelLookupOrder(input: unknown): Promise<OrderDetailDto> {
   const data = parseInput(lookupCancelSchema, input);
-  const order = await findOrderByLookup(data.orderNo, data.shippingPhone);
-  return performSelfCancel(order, data.reason, null);
+  return performSelfCancel(
+    { orderNo: data.orderNo.toUpperCase(), shippingPhone: data.shippingPhone }, data.reason, null,
+  );
 }
 
 /** Story 3.5 — customer self-cancel own order while pending (FR-07.3). */
@@ -757,9 +753,9 @@ export async function cancelCustomerOrder(
   input: unknown,
 ): Promise<OrderDetailDto> {
   const data = parseInput(cancelReasonSchema, input ?? {});
-  const order = await OrderModel.findOne({ orderNo: orderNo.trim().toUpperCase(), userId: user.id }).exec();
-  if (!order) {
-    throw ApiError.notFound('Không tìm thấy đơn hàng');
-  }
-  return performSelfCancel(order, data.reason, { userId: user.id, email: user.email });
+  return performSelfCancel(
+    { orderNo: orderNo.trim().toUpperCase(), userId: user.id },
+    data.reason,
+    { userId: user.id, email: user.email },
+  );
 }

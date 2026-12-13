@@ -80,16 +80,17 @@ export async function getAccount(
 /** Current tier code lives on the account; accounts are created lazily. */
 export async function getOrCreateAccount(
   userId: Types.ObjectId | string,
+  session?: ClientSession,
 ): Promise<LoyaltyAccountDocument> {
-  const existing = await LoyaltyAccountModel.findOne({ userId }).exec();
+  const existing = await LoyaltyAccountModel.findOne({ userId }).session(session ?? null).exec();
   if (existing) {
     return existing;
   }
   try {
-    return await LoyaltyAccountModel.create({ userId });
+    return await new LoyaltyAccountModel({ userId }).save({ session });
   } catch (error) {
     // Unique-index race: a concurrent request created the account first.
-    if ((error as { code?: number }).code === 11000) {
+    if (!session && (error as { code?: number }).code === 11000) {
       const created = await LoyaltyAccountModel.findOne({ userId }).exec();
       if (created) return created;
     }
@@ -118,15 +119,17 @@ export interface AppendEntryInput {
 async function withLockedAccount<T>(
   userId: Types.ObjectId | string,
   work: (account: LoyaltyAccountDocument, session: ClientSession) => Promise<T>,
+  outer?: ClientSession,
 ): Promise<T> {
-  // Materialize the unique account before starting a retryable transaction.
-  await getOrCreateAccount(userId);
-  return withMongoTransaction(async (session) => {
+  const lock = async (session: ClientSession) => {
     const account = await LoyaltyAccountModel.findOneAndUpdate(
-      { userId }, { $inc: { ledgerRevision: 1 } }, { session, new: true },
+      { userId }, { $inc: { ledgerRevision: 1 } }, { session, new: true, upsert: true },
     ).orFail();
     return work(account, session);
-  });
+  };
+  if (outer) return lock(outer);
+  await getOrCreateAccount(userId);
+  return withMongoTransaction(lock);
 }
 
 async function appendLocked(
@@ -160,8 +163,8 @@ async function appendLocked(
   return entry;
 }
 
-export async function appendEntry(input: AppendEntryInput): Promise<LoyaltyLedgerEntryDocument> {
-  return withLockedAccount(input.userId, (account, session) => appendLocked(input, account, session));
+export async function appendEntry(input: AppendEntryInput, outer?: ClientSession): Promise<LoyaltyLedgerEntryDocument> {
+  return withLockedAccount(input.userId, (account, session) => appendLocked(input, account, session), outer);
 }
 
 export function awardedPoints(base: number, multiplier: number): number {
@@ -178,6 +181,7 @@ export function awardedPoints(base: number, multiplier: number): number {
 export async function accrueForOrder(
   order: OrderDocument,
   actor?: AuditActorInput | null,
+  outer?: ClientSession,
 ): Promise<void> {
   if (!order.userId) {
     return;
@@ -197,10 +201,10 @@ export async function accrueForOrder(
         reason: `Tích điểm đơn hàng ${order.orderNo}`,
         actor: actor ?? SYSTEM_ACTOR,
       }, account, session);
-    });
+    }, outer);
   } catch (error) {
     // Duplicate accrual for this order — exactly-once safeguard fired.
-    if ((error as { code?: number }).code === 11000) {
+    if (!outer && (error as { code?: number }).code === 11000) {
       return;
     }
     throw error;
@@ -233,14 +237,6 @@ async function promoteLocked(
     reason: `Nâng hạng thành viên ${fromTier} → ${target.code}`,
     actor: SYSTEM_ACTOR,
   }).save({ session });
-}
-
-export async function undoPointsRedemption(orderId: Types.ObjectId): Promise<void> {
-  const entry = await LoyaltyLedgerEntryModel.findOne({ orderId, kind: 'redemption' });
-  if (!entry) return;
-  await withLockedAccount(entry.userId, async (_, session) => {
-    await LoyaltyLedgerEntryModel.deleteOne({ _id: entry._id }, { session });
-  });
 }
 
 /**
@@ -278,14 +274,14 @@ export function maxRedeemablePoints(balance: number, subtotal: number, discountA
 
 /**
  * Writes the redemption deduction for a freshly created order. Runs inside
- * checkout's compensate-on-failure block.
+ * the checkout transaction when a session is supplied.
  */
 export async function redeemPoints(input: {
   userId: Types.ObjectId | string;
   orderId: Types.ObjectId | string;
   orderNo: string;
   points: number;
-}): Promise<LoyaltyLedgerEntryDocument> {
+}, session?: ClientSession): Promise<LoyaltyLedgerEntryDocument> {
   return appendEntry({
     userId: input.userId,
     kind: 'redemption',
@@ -294,7 +290,7 @@ export async function redeemPoints(input: {
     orderNo: input.orderNo,
     reason: `Đổi ${input.points} điểm cho đơn ${input.orderNo}`,
     actor: { userId: input.userId, role: 'customer' },
-  });
+  }, session);
 }
 
 /**
@@ -306,6 +302,7 @@ export async function redeemPoints(input: {
 export async function refundPointsForOrder(
   order: OrderDocument,
   actor?: AuditActorInput | null,
+  outer?: ClientSession,
 ): Promise<void> {
   const points = order.totals?.pointsRedeemed ?? 0;
   if (!order.userId || points <= 0) {
@@ -321,9 +318,9 @@ export async function refundPointsForOrder(
       orderNo: order.orderNo,
       reason: `Hoàn điểm đơn hàng ${order.orderNo}`,
       actor: actor ?? SYSTEM_ACTOR,
-    });
+    }, outer);
   } catch (error) {
-    if ((error as { code?: number }).code === 11000) {
+    if (!outer && (error as { code?: number }).code === 11000) {
       return;
     }
     throw error;
