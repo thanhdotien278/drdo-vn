@@ -24,6 +24,27 @@ const EMPTY_SHIPPING = {
   province: '',
 };
 
+export function shouldSkipOrderPreview(params: {
+  authStatus: string;
+  cartStatus: string;
+  isStaffBlocked: boolean;
+  isGuest: boolean;
+  isCustomer: boolean;
+  guestItemCount: number;
+  cart: { items: unknown[] } | null;
+}): boolean {
+  if (params.authStatus === 'loading' || params.cartStatus === 'loading' || params.isStaffBlocked) {
+    return true;
+  }
+  if (params.isGuest) {
+    return params.guestItemCount === 0;
+  }
+  if (params.isCustomer) {
+    return params.cart === null || params.cart.items.length === 0;
+  }
+  return true;
+}
+
 export function CheckoutPage() {
   const { user, status: authStatus } = useAuth();
   const { cart, status: cartStatus, refresh } = useCart();
@@ -52,24 +73,36 @@ export function CheckoutPage() {
     return (await fetchAddresses()).data;
   }, [isCustomer]);
 
+  const customerCartItems = isCustomer ? (cart?.items ?? []) : [];
+  const customerCartSig = customerCartItems
+    .map((item) => `${item.id}:${item.variantId ?? ''}:${item.qty}`)
+    .join(',');
+
   const previewKey = isGuest
     ? `guest:${guestItemsPayload.map((i) => `${i.productId}:${i.variantId ?? ''}:${i.qty}`).join(',')}`
     : isCustomer
-      ? `customer:${user?.id}`
+      ? `customer:${user?.id}:${cart === null ? 'pending' : customerCartSig}`
       : 'wait';
 
   const preview = useAsync<OrderPreview | null>(async () => {
-    if (authStatus === 'loading' || cartStatus === 'loading' || isStaffBlocked) {
+    if (
+      shouldSkipOrderPreview({
+        authStatus,
+        cartStatus,
+        isStaffBlocked,
+        isGuest,
+        isCustomer,
+        guestItemCount: guestItemsPayload.length,
+        cart,
+      })
+    ) {
       return null;
     }
     if (isGuest) {
-      if (guestItemsPayload.length === 0) {
-        return null;
-      }
       return (await previewOrder({ items: guestItemsPayload })).data;
     }
     return (await previewOrder()).data;
-  }, [previewKey, authStatus, cartStatus, isStaffBlocked, isGuest]);
+  }, [previewKey, authStatus, cartStatus, isStaffBlocked, isGuest, isCustomer]);
 
   // Epic 8 — loyalty points. `appliedPoints` is the last server-validated
   // amount; `previewOverride` holds the re-preview result after applying.
@@ -104,6 +137,7 @@ export function CheckoutPage() {
   const loadError = addresses.status === 'error' ? addresses.error : preview.error;
   const emptyCart =
     (isGuest && !loading && guestItemsPayload.length === 0) ||
+    (isCustomer && !loading && cart !== null && cart.items.length === 0) ||
     (preview.status === 'error' &&
       preview.error instanceof ApiRequestError &&
       preview.error.code === 'CART_EMPTY');

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { fetchProductBySlug, fetchRelatedProducts } from '../api/catalog';
 import { addCartItem } from '../api/cart';
@@ -32,6 +32,8 @@ export function ProductDetailPage() {
   const [qty, setQty] = useState(1);
   const [adding, setAdding] = useState(false);
   const [cartMessage, setCartMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [showStickyBar, setShowStickyBar] = useState(false);
+  const buyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveImage(0);
@@ -45,6 +47,30 @@ export function ProductDetailPage() {
   const related = useAsync<ProductListItem[]>(async () => (await fetchRelatedProducts(slug)).data, [slug]);
 
   const productData = product.data;
+
+  useEffect(() => {
+    const buyEl = buyRef.current;
+    if (!buyEl || typeof IntersectionObserver === 'undefined') {
+      setShowStickyBar(false);
+      return;
+    }
+    const footerEl = document.querySelector('footer');
+    let buyPassed = false;
+    let footerVisible = false;
+    const sync = () => setShowStickyBar(buyPassed && !footerVisible);
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === buyEl) {
+          buyPassed = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+        }
+        if (entry.target === footerEl) footerVisible = entry.isIntersecting;
+      }
+      sync();
+    });
+    observer.observe(buyEl);
+    if (footerEl) observer.observe(footerEl);
+    return () => observer.disconnect();
+  }, [productData?.id]);
   const primaryImage =
     productData?.images?.find((img) => img.isPrimary)?.url ?? productData?.images?.[0]?.url;
   useDocumentMeta({
@@ -261,7 +287,7 @@ export function ProductDetailPage() {
             </ul>
           ) : null}
 
-          <div className="product-summary__buy">
+          <div className="product-summary__buy" ref={buyRef}>
             <div className="qty-stepper" aria-label="Số lượng">
               <button
                 type="button"
@@ -349,22 +375,24 @@ export function ProductDetailPage() {
         </DetailBlock>
       ) : null}
 
-      <div className="sticky-cart-bar" aria-label="Thêm nhanh vào giỏ hàng">
-        <div className="sticky-cart-bar__info">
-          <span className="sticky-cart-bar__price">{formatVnd(displayEffectivePrice)}</span>
-          {selectedVariant && variants.length >= 2 ? (
-            <span className="sticky-cart-bar__variant">{selectedVariant.label}</span>
-          ) : null}
+      {showStickyBar ? (
+        <div className="sticky-cart-bar" aria-label="Thêm nhanh vào giỏ hàng">
+          <div className="sticky-cart-bar__info">
+            <span className="sticky-cart-bar__price">{formatVnd(displayEffectivePrice)}</span>
+            {selectedVariant && variants.length >= 2 ? (
+              <span className="sticky-cart-bar__variant">{selectedVariant.label}</span>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="button button--primary sticky-cart-bar__cta"
+            disabled={!displayInStock || adding}
+            onClick={handleAddToCart}
+          >
+            {!displayInStock ? 'Hết hàng' : adding ? 'Đang thêm…' : 'Thêm vào giỏ'}
+          </button>
         </div>
-        <button
-          type="button"
-          className="button button--primary sticky-cart-bar__cta"
-          disabled={!displayInStock || adding}
-          onClick={handleAddToCart}
-        >
-          {!displayInStock ? 'Hết hàng' : adding ? 'Đang thêm…' : 'Thêm vào giỏ'}
-        </button>
-      </div>
+      ) : null}
     </PageContainer>
   );
 }

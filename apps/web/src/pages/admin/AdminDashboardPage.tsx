@@ -71,26 +71,28 @@ export function AdminDashboardPage() {
 
       <section className="checkout-panel" aria-labelledby="status-heading">
         <h2 id="status-heading">Đơn hàng theo trạng thái</h2>
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Trạng thái</th>
-              <th>Số đơn</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(data.orders.byStatus).map(([status, count]) => (
-              <tr key={status}>
-                <td>
-                  <span className={`status status--${status}`}>
-                    {ORDER_STATUS_LABELS[status as keyof typeof ORDER_STATUS_LABELS]}
-                  </span>
-                </td>
-                <td>{count}</td>
+        <div className="w-full overflow-x-auto">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>Trạng thái</th>
+                <th>Số đơn</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {Object.entries(data.orders.byStatus).map(([status, count]) => (
+                <tr key={status}>
+                  <td>
+                    <span className={`status status--${status}`}>
+                      {ORDER_STATUS_LABELS[status as keyof typeof ORDER_STATUS_LABELS]}
+                    </span>
+                  </td>
+                  <td>{count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="checkout-panel" aria-labelledby="low-stock-variants-heading">
@@ -98,32 +100,34 @@ export function AdminDashboardPage() {
         {data.lowStockVariants.length === 0 ? (
           <p className="muted">Không có biến thể nào dưới ngưỡng tồn kho.</p>
         ) : (
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Sản phẩm</th>
-                <th>Biến thể</th>
-                <th>SKU</th>
-                <th>Tồn khả dụng</th>
-                <th>Ngưỡng</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.lowStockVariants.map((variant) => (
-                <tr key={variant.variantId}>
-                  <td>
-                    <Link to={`/admin/products/${variant.productId}/edit`}>
-                      {variant.productName}
-                    </Link>
-                  </td>
-                  <td>{variant.variantLabel}</td>
-                  <td>{variant.sku}</td>
-                  <td>{variant.availableStock}</td>
-                  <td>{variant.lowStockThreshold}</td>
+          <div className="w-full overflow-x-auto">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Sản phẩm</th>
+                  <th>Biến thể</th>
+                  <th>SKU</th>
+                  <th>Tồn khả dụng</th>
+                  <th>Ngưỡng</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.lowStockVariants.map((variant) => (
+                  <tr key={variant.variantId}>
+                    <td>
+                      <Link to={`/admin/products/${variant.productId}/edit`}>
+                        {variant.productName}
+                      </Link>
+                    </td>
+                    <td>{variant.variantLabel}</td>
+                    <td>{variant.sku}</td>
+                    <td>{variant.availableStock}</td>
+                    <td>{variant.lowStockThreshold}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -132,28 +136,30 @@ export function AdminDashboardPage() {
         {data.lowStockProducts.length === 0 ? (
           <p className="muted">Không có sản phẩm nào dưới ngưỡng tồn kho.</p>
         ) : (
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Sản phẩm</th>
-                <th>SKU</th>
-                <th>Còn lại</th>
-                <th>Ngưỡng</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.lowStockProducts.map((product) => (
-                <tr key={product.id}>
-                  <td>
-                    <Link to={`/admin/products/${product.id}/edit`}>{product.name}</Link>
-                  </td>
-                  <td>{product.sku}</td>
-                  <td>{product.availableStock}</td>
-                  <td>{product.lowStockThreshold}</td>
+          <div className="w-full overflow-x-auto">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Sản phẩm</th>
+                  <th>SKU</th>
+                  <th>Còn lại</th>
+                  <th>Ngưỡng</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data.lowStockProducts.map((product) => (
+                  <tr key={product.id}>
+                    <td>
+                      <Link to={`/admin/products/${product.id}/edit`}>{product.name}</Link>
+                    </td>
+                    <td>{product.sku}</td>
+                    <td>{product.availableStock}</td>
+                    <td>{product.lowStockThreshold}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

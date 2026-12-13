@@ -246,7 +246,7 @@ function UserMenu({ user }: { user: AuthUser }) {
               to={item.to}
               onClick={() => setOpen(false)}
             >
-              {item.Icon ? <item.Icon /> : null}
+              {item.Icon ? <item.Icon className="h-4 w-4 shrink-0" /> : null}
               {item.label}
             </Link>
           ))}

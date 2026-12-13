@@ -31,7 +31,7 @@ export function AccountSidebar() {
             ].join(' ')
           }
         >
-          <Icon />
+          <Icon className="h-4 w-4 shrink-0" />
           <span>{label}</span>
         </NavLink>
       ))}
@@ -41,7 +41,7 @@ export function AccountSidebar() {
         className="flex items-center gap-2.5 whitespace-nowrap rounded-[8px] px-3 py-2 text-left text-sm font-medium text-danger hover:bg-danger/10 transition-colors"
         onClick={handleLogout}
       >
-        <LogoutIcon />
+        <LogoutIcon className="h-4 w-4 shrink-0" />
         <span>Đăng xuất</span>
       </button>
     </nav>
