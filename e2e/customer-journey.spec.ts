@@ -4,22 +4,23 @@ import { attachErrorListeners, checkBasicAccessibility, loginViaUi } from './hel
 test.describe('Journey 2: Customer Login Merge, Coupon, Points, Loyalty & Delivered Review', () => {
   test('Customer merges guest cart on login, uses address/coupon at checkout, checks loyalty & reviews', async ({
     page,
+    request,
   }) => {
-    const errors = attachErrorListeners(page);
+    const errors = attachErrorListeners(page, { allowStatuses: [] });
 
     // 0. Ensure customer@drdo.vn starts with an empty server cart (idempotent across runs)
-    const loginRes = await page.request.post('/api/auth/login', {
+    const loginRes = await request.post('/api/auth/login', {
       data: { email: 'customer@drdo.vn', password: 'Customer123!' },
     });
     if (loginRes.ok()) {
       const token = ((await loginRes.json()).data as { token: string }).token;
-      const cartRes = await page.request.get('/api/cart', {
+      const cartRes = await request.get('/api/cart', {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (cartRes.ok()) {
         const items = ((await cartRes.json()).data as { items: Array<{ id: string }> }).items ?? [];
         for (const item of items) {
-          await page.request.delete(`/api/cart/items/${item.id}`, {
+          await request.delete(`/api/cart/items/${item.id}`, {
             headers: { Authorization: `Bearer ${token}` },
           });
         }
@@ -27,7 +28,9 @@ test.describe('Journey 2: Customer Login Merge, Coupon, Points, Loyalty & Delive
     }
 
     // 1. Add item as guest first
+    const guestRefresh = page.waitForResponse((res) => res.url().endsWith('/api/auth/refresh'));
     await page.goto('/products');
+    expect((await guestRefresh).status()).toBe(204);
     await page.locator('a[href^="/products/"]').first().click();
     await page.getByRole('button', { name: /Thêm vào giỏ/i }).first().click();
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -35,6 +38,8 @@ test.describe('Journey 2: Customer Login Merge, Coupon, Points, Loyalty & Delive
     // 2. Login as seeded customer -> guest cart merges into server cart
     await loginViaUi(page, 'customer@drdo.vn', 'Customer123!');
     await expect(page).toHaveURL(/\/$/);
+
+    await expect(page.getByRole('button', { name: 'Giỏ hàng, 1 sản phẩm' })).toBeVisible();
 
     // 3. Go to /checkout, verify saved address + apply coupon DRDO10 + redeem points + place order
     await page.goto('/checkout');

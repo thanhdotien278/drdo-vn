@@ -51,6 +51,10 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     try {
       const rawToken = parseRefreshCookie(req);
+      if (!rawToken) {
+        res.sendStatus(204);
+        return;
+      }
       const result = await refreshAuthSession(rawToken, sessionMeta(req));
       setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
       res.json({ data: { token: result.token, user: result.user } });

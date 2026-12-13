@@ -96,8 +96,9 @@ export async function refreshSessionRequest<TUser = unknown>(): Promise<{
         credentials: 'include',
         headers: { Accept: 'application/json' },
       });
-      if (!response.ok) {
-        if (epoch === authEpoch && (response.status === 401 || response.status === 403)) {
+      const noSession = response.status === 204;
+      if (noSession || !response.ok) {
+        if (epoch === authEpoch && (noSession || response.status === 401 || response.status === 403)) {
           clearAuthToken();
           notifySessionLost();
         }

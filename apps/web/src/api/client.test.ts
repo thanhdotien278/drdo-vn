@@ -25,7 +25,7 @@ test('FE-03 password retries INVALID_TOKEN once but never retries wrong password
 test('FE-05 only definitive refresh rejection ends a session', async (t) => {
   let lost = 0;
   t.after(onAuthSessionLost(() => lost++));
-  for (const status of [0, 503, 401, 403]) {
+  for (const status of [0, 503, 204, 401, 403]) {
     setAuthToken('old');
     lost = 0;
     globalThis.fetch = async (url) => {
@@ -34,7 +34,7 @@ test('FE-05 only definitive refresh rejection ends a session', async (t) => {
       return new Response(null, { status });
     };
     await assert.rejects(apiRequest('GET', '/cart'));
-    const rejected = status === 401 || status === 403;
+    const rejected = status === 204 || status === 401 || status === 403;
     assert.equal(getAuthToken(), rejected ? null : 'old');
     assert.equal(lost, Number(rejected));
   }
