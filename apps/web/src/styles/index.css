@@ -2,7 +2,7 @@
 @import "./sections.css";
 
 @theme {
-  /* Botanical Editorial — 16 Color Tokens (MASTER.md) */
+  /* Botanical Editorial — 16 Color Tokens (apps/web) */
   --color-forest: #2F5D33;
   --color-forest-dark: #234D2A;
   --color-forest-deep: #17261A;

@@ -9,14 +9,14 @@ inputDocuments:
   - 'docs/api-spec.md'
   - 'docs/admin-dashboard-mvp.md'
   - 'docs/qa-feature-regression.md'
-  - 'design-system/brand/MASTER.md'
+  - 'apps/web/src/styles/index.css'
 ---
 
 # DrDo.vn (Release 1) — Epic Breakdown
 
 ## Tổng quan (Overview)
 
-Tài liệu này trình bày bản phân rã Epics và User Stories chuẩn BMad cho **DrDo.vn — Release 1 (Production Commerce Ready)**, chuyển hóa toàn bộ yêu cầu từ PRD (`docs/prd.md`, `docs/requirements.md`, `docs/descriptions.md`), Hợp đồng Kiến trúc/Dữ liệu/API (`docs/erd.md`, `docs/api-spec.md`, `docs/admin-dashboard-mvp.md`, `docs/qa-feature-regression.md`, `docs/source-contract.md`) và Design System (`design-system/brand/MASTER.md`) thành các câu chuyện người dùng có tiêu chí nghiệm thu kiểm chứng được.
+Tài liệu này trình bày bản phân rã Epics và User Stories chuẩn BMad cho **DrDo.vn — Release 1 (Production Commerce Ready)**, chuyển hóa toàn bộ yêu cầu từ PRD (`docs/prd.md`, `docs/requirements.md`, `docs/descriptions.md`), Hợp đồng Kiến trúc/Dữ liệu/API (`docs/erd.md`, `docs/api-spec.md`, `docs/admin-dashboard-mvp.md`, `docs/qa-feature-regression.md`, `docs/source-contract.md`) và Design System (`apps/web/src/styles/index.css`, `apps/web/public/brand/`) thành các câu chuyện người dùng có tiêu chí nghiệm thu kiểm chứng được.
 
 *(Ghi chú phạm vi: `docs/payment-design.md` thuộc Phase 2 / Release 2 — nằm ngoài phạm vi Release 1.)*
 
@@ -160,7 +160,7 @@ Tài liệu này trình bày bản phân rã Epics và User Stories chuẩn BMad
 
 ### Yêu cầu Thiết kế UX (UX Design Requirements)
 
-- **UX-DR1 — Design Tokens `Botanical Editorial`:** Cấu hình đầy đủ 16 color tokens từ `MASTER.md` (`#2F5D33` forest, `#234D2A` forest-dark, `#17261A` forest-deep, `#718A62` sage, `#94A984` sage-light, `#EDF1E4` sage-50, `#FAF9F4` ivory, `#F7F5EE` cream, `#ECE8DC` sand, `#DED9C9` sand-dark, `#FFFFFF` surface, `#E3DFD2` border, `#5E6B58` text-muted, `#D9A428` gold, `#B4552D` sale).
+- **UX-DR1 — Design Tokens `Botanical Editorial`:** Cấu hình đầy đủ 16 color tokens trong `apps/web/src/styles/index.css` (`#2F5D33` forest, `#234D2A` forest-dark, `#17261A` forest-deep, `#718A62` sage, `#94A984` sage-light, `#EDF1E4` sage-50, `#FAF9F4` ivory, `#F7F5EE` cream, `#ECE8DC` sand, `#DED9C9` sand-dark, `#FFFFFF` surface, `#E3DFD2` border, `#5E6B58` text-muted, `#D9A428` gold, `#B4552D` sale).
 - **UX-DR2 — Typography & Type Scale tiếng Việt:** Font **Playfair Display** (Vietnamese subset) cho H1/H2/logo/editorial và **Inter** (Vietnamese subset) cho UI/nav/buttons/filters/prices; scale chuẩn (hero `clamp(2.4rem, 4.5vw, 3.4rem)`, H2 `clamp(1.7rem, 3vw, 2.3rem)`, body `16px/1.6`, eyebrow `11–12px` uppercase `letter-spacing: 0.16em`).
 - **UX-DR3 — Shape, Elevation & Motion Guardrails:** Radii (`8px`, `14px`, `20px`, pill `999px`), shadows tiết chế (`--shadow-sm`, `--shadow-md` hover-only), cấm glassmorphism/neon/gradient gắt, motion `150–250ms ease` tôn trọng `prefers-reduced-motion`, icon SVG botanical nét mảnh.
 - **UX-DR4 — Bộ Accessible UI Primitives (Radix/shadcn-style):** Xây dựng bộ component tái sử dụng trên Tailwind + Radix/shadcn-style (`Button` primary forest pill & outline 1px forest, `Input/Form`, `Select`, `Dialog`, `Drawer`, `Badge`, `Toast`, `Table`), xóa bỏ `global.css` 61KB.
@@ -247,7 +247,7 @@ So that mọi thao tác mua sắm và vận hành đều rõ ràng, hiện đạ
 **Acceptance Criteria:**
 
 **Given** dự án `apps/web` đang sử dụng `global.css` 61KB và cơ chế đa theme (`/admin/theme`, `Minimal Apothecary`, `Botanical Emblem`)
-**When** cài đặt Tailwind CSS, nạp 16 design tokens từ `design-system/brand/MASTER.md` (`#2F5D33`, `#FAF9F4`, `#718A62`, `#D9A428`, `#B4552D`...), font Playfair Display + Inter (Vietnamese subset) và xây dựng bộ Accessible UI Primitives (Radix/shadcn-style: `Button` primary pill & outline, `Input/Form`, `Select`, `Dialog`, `Drawer`, `Badge`, `Toast`, `Table`)
+**When** cài đặt Tailwind CSS, nạp 16 design tokens trong `apps/web/src/styles/index.css` (`#2F5D33`, `#FAF9F4`, `#718A62`, `#D9A428`, `#B4552D`...), font Playfair Display + Inter (Vietnamese subset) và xây dựng bộ Accessible UI Primitives (Radix/shadcn-style: `Button` primary pill & outline, `Input/Form`, `Select`, `Dialog`, `Drawer`, `Badge`, `Toast`, `Table`)
 **Then** toàn bộ layout gốc hiển thị đúng màu sắc, type scale, radii (`8px`/`14px`/`20px`/`999px`), shadows tiết chế và nhịp nền xen kẽ (`ivory`/`cream`/`sage-50`), không có glassmorphism hay neon (`UX-DR1`–`UX-DR4`, `UX-DR5`)
 **And** `global.css` 61KB, route `/admin/theme`, `GET /settings/theme`, `ThemeContext` đa theme cùng toàn bộ asset của `Minimal Apothecary` và `Botanical Emblem` được gỡ bỏ hoàn toàn (`NFR-04`).
 
