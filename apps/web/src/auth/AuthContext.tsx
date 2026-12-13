@@ -16,7 +16,7 @@ import {
   type RegisterInput,
   type UpdateProfileInput,
 } from '../api/auth';
-import { clearAuthToken, onAuthSessionLost, setAuthToken } from '../api/client';
+import { clearAuthToken, getAuthEpoch, invalidateRefresh, onAuthSessionLost, setAuthToken } from '../api/client';
 import type { AuthUser } from '../types/auth';
 
 interface AuthContextValue {
@@ -44,16 +44,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const epoch = getAuthEpoch();
     refreshAuthSession()
       .then(({ data }) => {
-        if (!cancelled) {
-          setAuthToken(data.token);
+        if (!cancelled && epoch === getAuthEpoch()) {
           setUser(data.user);
         }
       })
       .catch(() => {
-        clearAuthToken();
-        if (!cancelled) setUser(null);
+        if (!cancelled && epoch === getAuthEpoch()) setUser(null);
       })
       .finally(() => {
         if (!cancelled) setStatus('ready');
@@ -64,20 +63,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (input: { email: string; password: string }) => {
+    invalidateRefresh();
     const { data } = await loginAccount(input);
     setAuthToken(data.token);
     setUser(data.user);
+    setStatus('ready');
     return data.user;
   }, []);
 
   const register = useCallback(async (input: RegisterInput) => {
+    invalidateRefresh();
     const { data } = await registerAccount(input);
     setAuthToken(data.token);
     setUser(data.user);
+    setStatus('ready');
     return data.user;
   }, []);
 
   const logout = useCallback(async () => {
+    invalidateRefresh();
     try {
       await logoutAccount();
     } catch {
@@ -85,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     clearAuthToken();
     setUser(null);
+    setStatus('ready');
   }, []);
 
   const updateProfile = useCallback(async (input: UpdateProfileInput) => {

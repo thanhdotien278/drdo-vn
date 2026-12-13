@@ -1,12 +1,9 @@
-import { addGuestItem, guestCart, removeGuestItem, toCartProduct, updateGuestItem } from '../cart/guestCart';
+import { addGuestItem, removeGuestItem, toCartProduct, updateGuestItem } from '../cart/guestCart';
 import type { ProductDetail, ProductListItem, ProductVariant } from '../types/catalog';
 import type { Cart, CartProduct } from '../types/commerce';
 import { apiRequest, getAuthToken } from './client';
 
 export function fetchCart(): Promise<{ data: Cart }> {
-  if (!getAuthToken()) {
-    return Promise.resolve({ data: guestCart() });
-  }
   return apiRequest<Cart>('GET', '/cart');
 }
 

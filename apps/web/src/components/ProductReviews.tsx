@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiRequestError } from '../api/client';
 import {
@@ -139,16 +139,30 @@ export function ProductReviews({
     [productId, page],
   );
 
-  const mine = useAsync<MyReviewState>(
-    async () => (isCustomer ? (await fetchMyReview(productId)).data : { review: null, eligible: false }),
-    [productId, isCustomer],
+  const mine = useAsync<MyReviewState & { userId?: string }>(
+    async () => ({
+      ...(isCustomer ? (await fetchMyReview(productId)).data : { review: null, eligible: false }),
+      userId: user?.id,
+    }),
+    [productId, isCustomer, user?.id],
   );
 
+  const requestIdRef = useRef(0);
+  useLayoutEffect(() => {
+    requestIdRef.current++;
+    setEditing(false);
+    setConfirmDeleteOpen(false);
+    setSubmitting(false);
+    setError(null);
+  }, [productId, user?.id]);
+
   async function run(action: () => Promise<unknown>, refreshRating = false) {
+    const requestId = ++requestIdRef.current;
     setSubmitting(true);
     setError(null);
     try {
       await action();
+      if (requestId !== requestIdRef.current) return;
       setEditing(false);
       setConfirmDeleteOpen(false);
       reviews.reload();
@@ -157,9 +171,10 @@ export function ProductReviews({
         onRatingChange?.();
       }
     } catch (caught) {
+      if (requestId !== requestIdRef.current) return;
       setError(caught instanceof ApiRequestError ? caught.message : 'Thao tác thất bại');
     } finally {
-      setSubmitting(false);
+      if (requestId === requestIdRef.current) setSubmitting(false);
     }
   }
 
@@ -176,7 +191,7 @@ export function ProductReviews({
         </p>
       ) : null}
 
-      {isCustomer && mine.status === 'success' ? (
+      {isCustomer && mine.data?.userId === user?.id && mine.status === 'success' ? (
         <div className="review-mine">
           {myReview && !editing ? (
             <article className="review review--mine">

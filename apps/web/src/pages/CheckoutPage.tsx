@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchAddresses } from '../api/addresses';
 import { createOrder, previewOrder } from '../api/orders';
@@ -119,6 +119,20 @@ export function CheckoutPage() {
   const [couponError, setCouponError] = useState<string | null>(null);
   const [applyingCoupon, setApplyingCoupon] = useState(false);
 
+  const previewRevision = useRef(0);
+  useLayoutEffect(() => {
+    previewRevision.current++;
+    setPreviewOverride(null);
+    setAppliedCoupon(null);
+    setAppliedPoints(0);
+    setCouponInput('');
+    setPointsInput('');
+    setCouponError(null);
+    setPointsError(null);
+    setApplyingCoupon(false);
+    setApplyingPoints(false);
+  }, [previewKey]);
+
   const [addressMode, setAddressMode] = useState<'saved' | 'new'>('saved');
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [shipping, setShipping] = useState(EMPTY_SHIPPING);
@@ -126,6 +140,7 @@ export function CheckoutPage() {
   const [contactEmail, setContactEmail] = useState(user?.email ?? '');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
   const [notes, setNotes] = useState('');
+  const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -154,6 +169,7 @@ export function CheckoutPage() {
     isGuest || (addressMode === 'saved' && (addresses.data ?? []).length === 0) ? 'new' : addressMode;
 
   async function applyPoints(points: number) {
+    const revision = previewRevision.current;
     setPointsError(null);
     setApplyingPoints(true);
     try {
@@ -161,18 +177,21 @@ export function CheckoutPage() {
         pointsToRedeem: points,
         couponCode: appliedCoupon ?? undefined,
       });
+      if (revision !== previewRevision.current) return;
       setPreviewOverride(data);
       setAppliedPoints(data.loyalty?.pointsToRedeem ?? 0);
     } catch (err) {
+      if (revision !== previewRevision.current) return;
       setPointsError(
         err instanceof ApiRequestError ? err.message : 'Không áp dụng được điểm. Vui lòng thử lại.',
       );
     } finally {
-      setApplyingPoints(false);
+      if (revision === previewRevision.current) setApplyingPoints(false);
     }
   }
 
   async function applyCoupon(code: string): Promise<boolean> {
+    const revision = previewRevision.current;
     setCouponError(null);
     setApplyingCoupon(true);
     try {
@@ -187,16 +206,18 @@ export function CheckoutPage() {
               couponCode: code || undefined,
             },
       );
+      if (revision !== previewRevision.current) return false;
       setPreviewOverride(data);
       setAppliedCoupon(data.totals.couponRef?.code ?? null);
       return true;
     } catch (err) {
+      if (revision !== previewRevision.current) return false;
       setCouponError(
         err instanceof ApiRequestError ? err.message : 'Không áp dụng được mã. Vui lòng thử lại.',
       );
       return false;
     } finally {
-      setApplyingCoupon(false);
+      if (revision === previewRevision.current) setApplyingCoupon(false);
     }
   }
 
@@ -218,8 +239,17 @@ export function CheckoutPage() {
     void applyPoints(points);
   }
 
+  function applyOnEnter(event: KeyboardEvent<HTMLInputElement>, apply: () => void) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!submittingRef.current && !applyingCoupon && !applyingPoints) apply();
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submittingRef.current || applyingCoupon || applyingPoints) return;
+    submittingRef.current = true;
+    const revision = previewRevision.current;
     setError(null);
     // A value typed but never "applied" must not be silently dropped: honor
     // the dirty input and let the server strictly validate it.
@@ -286,6 +316,7 @@ export function CheckoutPage() {
                 couponCode: submittedCoupon ?? undefined,
               },
         ).catch(() => ({ data: null }));
+        if (revision !== previewRevision.current) return;
         if (data) {
           setPreviewOverride(data);
           setAppliedCoupon(data.totals.couponRef?.code ?? null);
@@ -305,6 +336,7 @@ export function CheckoutPage() {
         preview.reload();
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -540,6 +572,7 @@ export function CheckoutPage() {
               <label htmlFor="coupon-code">Nhập mã giảm giá</label>
               <input
                 id="coupon-code"
+                onKeyDown={(event) => applyOnEnter(event, handleApplyCoupon)}
                 value={couponInput}
                 maxLength={50}
                 placeholder="Ví dụ: DRDO10"
@@ -595,6 +628,7 @@ export function CheckoutPage() {
                   <label htmlFor="points-to-redeem">Số điểm muốn dùng (bội số của 100)</label>
                   <input
                     id="points-to-redeem"
+                    onKeyDown={(event) => applyOnEnter(event, handleApplyPoints)}
                     type="number"
                     min={0}
                     step={100}

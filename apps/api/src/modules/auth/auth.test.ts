@@ -354,7 +354,8 @@ test('password change: wrong current password fails; correct one rotates credent
     token,
     body: { currentPassword: 'sai-mat-khau', newPassword: 'NewPassword456!' },
   });
-  assert.equal(wrong.status, 401);
+  assert.equal(wrong.status, 400);
+  assert.equal(errorCode(wrong.body), 'INVALID_CURRENT_PASSWORD');
 
   const weak = await api('PATCH', '/api/auth/password', {
     token,
@@ -378,6 +379,15 @@ test('password change: wrong current password fails; correct one rotates credent
     body: { email: 'pwchange@test.dev', password: 'NewPassword456!' },
   });
   assert.equal(newLogin.status, 200, 'new password must log in');
+});
+
+test('PATCH /auth/password distinguishes invalid tokens from a wrong password', async () => {
+  const res = await api('PATCH', '/api/auth/password', {
+    token: 'invalid-token',
+    body: { currentPassword: PASSWORD, newPassword: 'NewPassword456!' },
+  });
+  assert.equal(res.status, 401);
+  assert.equal(errorCode(res.body), 'INVALID_TOKEN');
 });
 
 test('PATCH /auth/password rejects anonymous requests', async () => {

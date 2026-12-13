@@ -4,6 +4,7 @@ const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL ?? '/api';
  * Access token lives in memory only; persistent login across reloads is
  * restored via the `HttpOnly` refresh cookie (`POST /api/auth/refresh`).
  */
+let authEpoch = 0;
 let accessToken: string | null = null;
 let refreshInFlight: Promise<{ token: string; user: unknown } | null> | null = null;
 const sessionLostListeners = new Set<() => void>();
@@ -25,11 +26,22 @@ export function getAuthToken(): string | null {
   return accessToken;
 }
 
+export function getAuthEpoch(): number {
+  return authEpoch;
+}
+
+export function invalidateRefresh(): void {
+  authEpoch++;
+  refreshInFlight = null;
+}
+
 export function setAuthToken(token: string): void {
+  invalidateRefresh();
   accessToken = token;
 }
 
 export function clearAuthToken(): void {
+  invalidateRefresh();
   accessToken = null;
 }
 
@@ -60,7 +72,6 @@ const SKIP_REFRESH_PATHS = new Set([
   '/auth/register',
   '/auth/refresh',
   '/auth/logout',
-  '/auth/password',
   '/auth/forgot-password',
   '/auth/reset-password',
 ]);
@@ -76,6 +87,7 @@ export async function refreshSessionRequest<TUser = unknown>(): Promise<{
   if (refreshInFlight) {
     return refreshInFlight as Promise<{ token: string; user: TUser } | null>;
   }
+  const epoch = authEpoch;
   refreshInFlight = (async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
@@ -84,7 +96,10 @@ export async function refreshSessionRequest<TUser = unknown>(): Promise<{
         headers: { Accept: 'application/json' },
       });
       if (!response.ok) {
-        clearAuthToken();
+        if (epoch === authEpoch && (response.status === 401 || response.status === 403)) {
+          clearAuthToken();
+          notifySessionLost();
+        }
         return null;
       }
       const payload = (await response.json().catch(() => null)) as ApiEnvelope<{
@@ -93,21 +108,35 @@ export async function refreshSessionRequest<TUser = unknown>(): Promise<{
       }> | null;
       const nextToken = payload?.data?.token ?? null;
       const user = payload?.data?.user;
-      if (!nextToken || !user) {
-        clearAuthToken();
+      if (epoch !== authEpoch || !nextToken || !user) {
         return null;
       }
-      setAuthToken(nextToken);
+      accessToken = nextToken;
       return { token: nextToken, user };
     } catch {
-      clearAuthToken();
       return null;
     } finally {
-      refreshInFlight = null;
+      if (epoch === authEpoch) refreshInFlight = null;
     }
   })();
 
   return refreshInFlight as Promise<{ token: string; user: TUser } | null>;
+}
+
+async function sendWithRefresh(path: string, send: (token: string | null) => Promise<Response>) {
+  const epoch = authEpoch;
+  const sentToken = getAuthToken();
+  const response = await send(sentToken);
+  if (response.status !== 401 || SKIP_REFRESH_PATHS.has(path)) return response;
+  if (path === '/auth/password') {
+    const payload = await response.clone().json().catch(() => null);
+    if (payload?.error?.code !== 'INVALID_TOKEN') return response;
+  }
+  // Never replay an old account's request under a different identity.
+  if (epoch !== authEpoch) return response;
+  const current = getAuthToken();
+  const token = current && current !== sentToken ? current : (await refreshSessionRequest())?.token;
+  return token && epoch === authEpoch ? send(token) : response;
 }
 
 export async function apiRequest<T>(
@@ -134,15 +163,7 @@ export async function apiRequest<T>(
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
 
-  let response = await send(getAuthToken());
-  if (response.status === 401 && !SKIP_REFRESH_PATHS.has(path)) {
-    const refreshed = await refreshSessionRequest();
-    if (refreshed) {
-      response = await send(refreshed.token);
-    } else {
-      notifySessionLost();
-    }
-  }
+  const response = await sendWithRefresh(path, send);
 
   const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
 
@@ -187,15 +208,7 @@ export async function apiUpload<T>(
       body: formData,
     });
 
-  let response = await send(getAuthToken());
-  if (response.status === 401) {
-    const refreshed = await refreshSessionRequest();
-    if (refreshed) {
-      response = await send(refreshed.token);
-    } else {
-      notifySessionLost();
-    }
-  }
+  const response = await sendWithRefresh(path, send);
 
   const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
 

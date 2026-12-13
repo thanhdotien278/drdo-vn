@@ -2,7 +2,8 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
+  useLayoutEffect,
+  useRef,
   useMemo,
   useState,
   type ReactNode,
@@ -31,27 +32,38 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   const [items, setItemsState] = useState<WishlistItem[] | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready'>('ready');
 
+  const userId = user?.id;
+  const ownerRef = useRef(userId);
+  const requestIdRef = useRef(0);
+
   const refresh = useCallback(async () => {
+    if (!isCustomer || ownerRef.current !== userId) return;
+    const requestId = ++requestIdRef.current;
     try {
       const { data } = await fetchWishlist();
-      setItemsState(data);
+      if (requestId === requestIdRef.current) setItemsState(data);
     } catch {
-      setItemsState(null);
+      if (requestId === requestIdRef.current) setItemsState(null);
+    } finally {
+      if (requestId === requestIdRef.current) setStatus('ready');
     }
-  }, []);
+  }, [isCustomer, userId]);
 
-  useEffect(() => {
-    if (authStatus === 'loading') return;
-    if (!isCustomer) {
-      setItemsState(null);
+  useLayoutEffect(() => {
+    ownerRef.current = userId;
+    requestIdRef.current++;
+    setItemsState(null);
+    if (authStatus === 'loading' || !isCustomer) {
       setStatus('ready');
       return;
     }
     setStatus('loading');
-    void refresh().finally(() => setStatus('ready'));
-  }, [authStatus, isCustomer, refresh]);
+    void refresh();
+  }, [authStatus, isCustomer, userId, refresh]);
 
-  const setItems = useCallback((next: WishlistItem[]) => setItemsState(next), []);
+  const setItems = useCallback((next: WishlistItem[]) => {
+    if (isCustomer && ownerRef.current === userId) setItemsState(next);
+  }, [isCustomer, userId]);
 
   const value = useMemo<WishlistContextValue>(
     () => ({

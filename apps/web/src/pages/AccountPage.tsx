@@ -279,10 +279,8 @@ function SecuritySection() {
       setConfirmPassword('');
       setNotice({ kind: 'success', text: 'Đổi mật khẩu thành công.' });
     } catch (err) {
-      // The API returns a generic 401 for a wrong current password — map it
-      // back to a helpful message for the legitimate account owner.
       const text =
-        err instanceof ApiRequestError && err.status === 401
+        err instanceof ApiRequestError && err.code === 'INVALID_CURRENT_PASSWORD'
           ? 'Mật khẩu hiện tại không đúng'
           : errorMessage(err, 'Không đổi được mật khẩu. Vui lòng thử lại.');
       setNotice({ kind: 'error', text });

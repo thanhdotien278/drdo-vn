@@ -302,7 +302,7 @@ export async function changePassword(
     throw ApiError.unauthorized();
   }
   if (!(await verifyPassword(data.currentPassword, user.passwordHash))) {
-    throw ApiError.unauthorized();
+    throw new ApiError(400, 'INVALID_CURRENT_PASSWORD', 'Mật khẩu hiện tại không đúng');
   }
   user.passwordHash = await hashPassword(data.newPassword);
   await user.save();

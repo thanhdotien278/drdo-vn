@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { removeCartItem, updateCartItem } from '../api/cart';
 import { ApiRequestError } from '../api/client';
 import { StateBlock } from '../components/StateBlock';
+import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
 import type { CartItem } from '../types/commerce';
 import { formatVnd } from '../utils/format';
@@ -110,6 +111,7 @@ function CartItemRow({
 }
 
 export function CartPage() {
+  const { user } = useAuth();
   const { cart, status, setCart, refresh } = useCart();
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -140,6 +142,17 @@ export function CartPage() {
     } finally {
       setPendingId(null);
     }
+  }
+
+  if (user && !user.roles.includes('customer')) {
+    return (
+      <div className="page-container page">
+        <StateBlock
+          title="Không có quyền truy cập"
+          description="Tài khoản của bạn không được phép sử dụng tính năng này."
+        />
+      </div>
+    );
   }
 
   if (status === 'loading') {

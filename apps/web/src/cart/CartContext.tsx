@@ -2,7 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,11 +24,6 @@ interface CartContextValue {
   /** Replaces local state with a cart returned by a mutation response. */
   setCart: (cart: Cart) => void;
   refresh: () => Promise<void>;
-  /**
-   * Replays the guest cart into the signed-in customer's persistent cart.
-   * Safe to call multiple times — concurrent calls share one merge.
-   */
-  mergeGuestCart: () => Promise<void>;
 }
 
 const CartContext = createContext<CartContextValue | null>(null);
@@ -37,48 +32,62 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const { user, status: authStatus } = useAuth();
   const isCustomer = Boolean(user?.roles.includes('customer'));
 
-  const [cart, setCartState] = useState<Cart | null>(null);
+  const [storedCart, setCartState] = useState<Cart | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready'>('ready');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const openDrawer = useCallback(() => setDrawerOpen(true), []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
+  const userId = user?.id;
+  const [cartOwner, setCartOwner] = useState(userId);
+  const cart = cartOwner === userId ? storedCart : null;
+  const ownerRef = useRef(userId);
+  const requestIdRef = useRef(0);
+  const mergeRef = useRef(Promise.resolve());
+
   const refresh = useCallback(async () => {
-    if (!isCustomer) {
-      setCartState(guestCart());
-      return;
-    }
+    if (ownerRef.current !== userId) return;
+    const requestId = ++requestIdRef.current;
     try {
-      const { data } = await fetchCart();
-      setCartState(data);
+      const next = isCustomer ? (await fetchCart()).data : userId ? null : guestCart();
+      if (requestId === requestIdRef.current) setCartState(next);
     } catch {
-      setCartState(null);
+      if (requestId === requestIdRef.current) setCartState(null);
+    } finally {
+      if (requestId === requestIdRef.current) setStatus('ready');
     }
-  }, [isCustomer]);
+  }, [isCustomer, userId]);
 
-  const mergeRef = useRef<Promise<void> | null>(null);
-  const mergeGuestCart = useCallback((): Promise<void> => {
-    mergeRef.current ??= mergeEntries((product, qty) => addCartItem(product, qty, undefined, true))
-      .then(() => refresh())
-      .finally(() => {
-        mergeRef.current = null;
-      });
-    return mergeRef.current;
-  }, [refresh]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    ownerRef.current = userId;
+    setCartOwner(userId);
+    const requestId = ++requestIdRef.current;
     if (authStatus === 'loading') return;
+    setCartState(null);
     if (!isCustomer) {
-      setCartState(guestCart());
-      setStatus('ready');
+      void refresh();
       return;
     }
     setStatus('loading');
-    void mergeGuestCart().finally(() => setStatus('ready'));
-  }, [authStatus, isCustomer, mergeGuestCart]);
+    // Serialize guest storage updates and never replay remaining entries as another user.
+    mergeRef.current = mergeRef.current.then(async () => {
+      if (requestId !== requestIdRef.current) return;
+      try {
+        await mergeEntries(async (product, qty) => {
+          if (ownerRef.current !== userId) throw new Error('Phiên đăng nhập đã thay đổi');
+          return addCartItem(product, qty, undefined, true);
+        });
+      } catch {
+        // Storage may be unavailable. Still load the authenticated cart.
+      }
+      if (requestId === requestIdRef.current) void refresh();
+    });
+  }, [authStatus, isCustomer, userId, refresh]);
 
-  const setCart = useCallback((next: Cart) => setCartState(next), []);
+  const setCart = useCallback((next: Cart) => {
+    if (ownerRef.current === userId && (!userId || isCustomer)) setCartState(next);
+  }, [userId, isCustomer]);
 
   const value = useMemo<CartContextValue>(
     () => ({
@@ -90,9 +99,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       closeDrawer,
       setCart,
       refresh,
-      mergeGuestCart,
     }),
-    [cart, status, drawerOpen, openDrawer, closeDrawer, setCart, refresh, mergeGuestCart],
+    [cart, status, drawerOpen, openDrawer, closeDrawer, setCart, refresh],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
