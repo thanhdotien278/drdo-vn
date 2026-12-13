@@ -107,7 +107,7 @@ export function WishlistPage() {
           actionLabel={undefined}
         />
       ) : (
-        <div className="product-grid" data-testid="wishlist-grid">
+        <div className="product-grid wishlist-grid" data-testid="wishlist-grid">
           {items.map((item) => {
             const { product } = item;
             const busy = busyId === product.id;
@@ -177,10 +177,10 @@ export function WishlistPage() {
                     )}
                   </div>
                 </Link>
-                <div className="px-3 pb-3 pt-2.5 sm:px-4 sm:pb-4 sm:pt-3 mt-auto flex flex-col sm:flex-row items-stretch sm:items-center gap-2 border-t border-border/60">
+                <div className="px-3 pb-3 pt-2.5 sm:px-4 sm:pb-4 sm:pt-3 mt-auto flex flex-col gap-2 border-t border-border/60">
                   <button
                     type="button"
-                    className="button button--primary button--sm flex-1"
+                    className="button button--primary button--sm"
                     disabled={busy || !product.inStock}
                     onClick={() => handleMove(item)}
                   >

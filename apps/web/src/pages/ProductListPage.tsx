@@ -33,6 +33,32 @@ const SKIN_TYPE_OPTIONS = [
   'Mọi loại da',
 ];
 
+export function parseProductParams(params: URLSearchParams) {
+  const page = Number(params.get('page'));
+  const price = (key: string) => {
+    const raw = params.get(key)?.trim();
+    const value = Number(raw);
+    return raw && Number.isFinite(value) && value >= 0 ? String(value) : '';
+  };
+  const minPrice = price('minPrice');
+  const maxPrice = price('maxPrice');
+  const reversed = minPrice && maxPrice && Number(minPrice) > Number(maxPrice);
+  const list = (key: string) =>
+    (params.get(key) ?? '').split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20);
+
+  return {
+    keyword: (params.get('q') ?? '').trim().slice(0, 120),
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    sort: SORT_OPTIONS.find(({ value }) => value === params.get('sort'))?.value ?? 'newest',
+    availability: AVAILABILITY_OPTIONS.find(({ value }) => value === params.get('availability'))?.value ?? 'all',
+    selectedCategories: list('category'),
+    selectedBrands: list('brand'),
+    selectedSkinTypes: list('skinTypes'),
+    minPrice: reversed ? '' : minPrice,
+    maxPrice: reversed ? '' : maxPrice,
+  };
+}
+
 function toggleValue(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
@@ -213,7 +239,9 @@ function FilterFields({
 export function ProductListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const keyword = searchParams.get('q') ?? '';
+  const {
+    keyword, page, sort, availability, selectedCategories, selectedBrands, selectedSkinTypes, minPrice, maxPrice,
+  } = useMemo(() => parseProductParams(searchParams), [searchParams]);
   useDocumentMeta({
     title: keyword ? `Tìm kiếm "${keyword}" — Sản phẩm DRDO` : 'Tất cả sản phẩm — DRDO',
     description: keyword
@@ -221,24 +249,6 @@ export function ProductListPage() {
       : 'Khám phá toàn bộ sản phẩm chăm sóc da dịu lành từ thiên nhiên tại DRDO: sữa rửa mặt, toner, serum, kem dưỡng chính hãng.',
     canonicalPath: '/products',
   });
-  const page = Number(searchParams.get('page') ?? '1');
-  const sort = (searchParams.get('sort') as ProductSort | null) ?? 'newest';
-  const availability = (searchParams.get('availability') as Availability | null) ?? 'all';
-  const selectedCategories = useMemo(
-    () => (searchParams.get('category') ?? '').split(',').filter(Boolean),
-    [searchParams],
-  );
-  const selectedBrands = useMemo(
-    () => (searchParams.get('brand') ?? '').split(',').filter(Boolean),
-    [searchParams],
-  );
-  const selectedSkinTypes = useMemo(
-    () => (searchParams.get('skinTypes') ?? '').split(',').filter(Boolean),
-    [searchParams],
-  );
-  const minPrice = searchParams.get('minPrice') ?? '';
-  const maxPrice = searchParams.get('maxPrice') ?? '';
-
   const [searchInput, setSearchInput] = useState(keyword);
   const [minPriceInput, setMinPriceInput] = useState(minPrice);
   const [maxPriceInput, setMaxPriceInput] = useState(maxPrice);
@@ -470,9 +480,9 @@ export function ProductListPage() {
             <h1>{keyword ? `Kết quả cho “${keyword}”` : 'Tất cả sản phẩm'}</h1>
             {products.data ? (
               <p className="muted">{products.data.meta.total} sản phẩm</p>
-            ) : (
+            ) : products.status === 'loading' ? (
               <p className="muted">Đang tải…</p>
-            )}
+            ) : null}
           </div>
           <div className="catalog-controls">
             <form className="catalog-search" onSubmit={handleSearchSubmit}>

@@ -29,10 +29,11 @@ export function Dialog({
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const focusable = panel?.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
-    focusable?.[0]?.focus();
+    const getFocusable = () =>
+      panel?.querySelectorAll<HTMLElement>(
+        ':is(button, [href], input, select, textarea, [tabindex]):not(:disabled):not([tabindex="-1"]):not([type="hidden"])',
+      );
+    getFocusable()?.[0]?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -40,7 +41,9 @@ export function Dialog({
         onCloseRef.current();
         return;
       }
-      if (event.key === 'Tab' && focusable && focusable.length > 0) {
+      if (event.key !== 'Tab') return;
+      const focusable = getFocusable();
+      if (focusable?.length) {
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
         if (event.shiftKey && document.activeElement === first) {
@@ -75,9 +78,9 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descId : undefined}
-        className={`w-full ${maxWidthClassName} rounded-[14px] border border-border bg-surface p-6 shadow-md`}
+        className={`w-full ${maxWidthClassName} max-h-[calc(100vh-2rem)] flex flex-col rounded-[14px] border border-border bg-surface p-6 shadow-md`}
       >
-        <div className="flex items-start justify-between gap-4 mb-4">
+        <div className="flex shrink-0 items-start justify-between gap-4 mb-4">
           <div>
             <h2 id={titleId} className="font-display text-xl font-semibold text-forest-deep m-0">
               {title}
@@ -99,8 +102,8 @@ export function Dialog({
             </svg>
           </button>
         </div>
-        <div>{children}</div>
-        {footer ? <div className="mt-6 flex flex-wrap justify-end gap-2.5">{footer}</div> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {footer ? <div className="mt-6 flex shrink-0 flex-wrap justify-end gap-2.5">{footer}</div> : null}
       </div>
     </div>
   );

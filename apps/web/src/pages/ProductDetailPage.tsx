@@ -7,6 +7,7 @@ import { useCart } from '../cart/CartContext';
 import { PageContainer } from '../components/PageContainer';
 import { ProductGrid } from '../components/ProductCard';
 import { ProductReviews } from '../components/ProductReviews';
+import { QuantityStepper } from '../components/QuantityStepper';
 import { StateBlock } from '../components/StateBlock';
 import { WishlistButton } from '../components/WishlistButton';
 import { useAsync } from '../hooks/useAsync';
@@ -288,38 +289,12 @@ export function ProductDetailPage() {
           ) : null}
 
           <div className="product-summary__buy" ref={buyRef}>
-            <div className="qty-stepper" aria-label="Số lượng">
-              <button
-                type="button"
-                disabled={!displayInStock || qty <= 1}
-                onClick={() => setQty((value) => Math.max(1, value - 1))}
-                aria-label="Giảm số lượng"
-              >
-                −
-              </button>
-              <input
-                type="number"
-                min={1}
-                max={Math.max(1, displayStock)}
-                disabled={!displayInStock}
-                value={qty}
-                onChange={(event) => {
-                  const next = Math.floor(Number(event.target.value));
-                  if (Number.isFinite(next) && next >= 1) {
-                    setQty(Math.min(next, Math.max(1, displayStock)));
-                  }
-                }}
-                aria-label="Số lượng sản phẩm"
-              />
-              <button
-                type="button"
-                disabled={!displayInStock || qty >= displayStock}
-                onClick={() => setQty((value) => value + 1)}
-                aria-label="Tăng số lượng"
-              >
-                +
-              </button>
-            </div>
+            <QuantityStepper
+              qty={qty}
+              maxQty={Math.max(1, displayStock)}
+              disabled={!displayInStock}
+              onChange={setQty}
+            />
             <button
               type="button"
               className="button button--primary button--lg"
@@ -370,9 +345,10 @@ export function ProductDetailPage() {
       <ProductReviews productId={data.id} onRatingChange={product.silentReload} />
 
       {related.data && related.data.length > 0 ? (
-        <DetailBlock title="Sản phẩm liên quan">
+        <section className="detail-block detail-block--related">
+          <h2>Sản phẩm liên quan</h2>
           <ProductGrid products={related.data} />
-        </DetailBlock>
+        </section>
       ) : null}
 
       {showStickyBar ? (

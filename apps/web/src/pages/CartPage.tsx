@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { removeCartItem, updateCartItem } from '../api/cart';
 import { ApiRequestError } from '../api/client';
+import { QuantityStepper } from '../components/QuantityStepper';
 import { StateBlock } from '../components/StateBlock';
 import { useAuth } from '../auth/AuthContext';
 import { useCart } from '../cart/CartContext';
@@ -63,38 +64,12 @@ function CartItemRow({
         ) : null}
       </div>
 
-      <div className="qty-stepper" aria-label="Số lượng">
-        <button
-          type="button"
-          disabled={pending || item.qty <= 1}
-          onClick={() => onUpdate(item.id, item.qty - 1)}
-          aria-label="Giảm số lượng"
-        >
-          −
-        </button>
-        <input
-          type="number"
-          min={1}
-          max={maxQty}
-          value={item.qty}
-          disabled={pending}
-          onChange={(event) => {
-            const qty = Math.floor(Number(event.target.value));
-            if (Number.isFinite(qty) && qty >= 1 && qty !== item.qty) {
-              onUpdate(item.id, qty);
-            }
-          }}
-          aria-label="Số lượng sản phẩm"
-        />
-        <button
-          type="button"
-          disabled={pending || item.qty >= maxQty}
-          onClick={() => onUpdate(item.id, item.qty + 1)}
-          aria-label="Tăng số lượng"
-        >
-          +
-        </button>
-      </div>
+      <QuantityStepper
+        qty={item.qty}
+        maxQty={maxQty}
+        disabled={pending}
+        onChange={(qty) => onUpdate(item.id, qty)}
+      />
 
       <p className="cart-item__total price price--current">{formatVnd(item.lineTotal)}</p>
 

@@ -12,6 +12,9 @@ export function Drawer({ open, onClose, title, side = 'right', children }: Drawe
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -25,7 +28,7 @@ export function Drawer({ open, onClose, title, side = 'right', children }: Drawe
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       const focusable = getFocusable();
@@ -47,7 +50,7 @@ export function Drawer({ open, onClose, title, side = 'right', children }: Drawe
       document.removeEventListener('keydown', handleKeyDown);
       previousFocus?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
