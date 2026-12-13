@@ -15,23 +15,23 @@ Tài liệu này là **nguồn theo dõi duy nhất** cho toàn bộ 7 báo cáo
 | --- | --- | ---: | --- | --- |
 | Đã hoàn thành | Pass 7 (`UI-01` → `UI-04`) | 4 | **DONE** | — |
 | **Batch 1** | FE ↔ BE P0/P1 sống còn (Pass 4 + P0/P1 Pass 5) | 7 | **OPEN** | Làm ngay tiếp theo |
-| **Batch 2A** | Backend Loyalty & Coupon Concurrency (Pass 2) | 5 | **OPEN** | Chốt quyết định MongoDB (§2) |
-| **Batch 2B** | Backend Checkout, Inventory & Cart Concurrency (Pass 2) | 9 | **OPEN** | Chốt quyết định MongoDB (§2) |
-| **Batch 3** | Backend Modules phụ, Dữ liệu & Nginx (Pass 3 + Pass 1) | 19 | **OPEN** | Chốt quyết định MongoDB (§2) |
+| **Batch 2A** | Backend Loyalty & Coupon Concurrency (Pass 2) | 5 | **OPEN** | Đã chốt **Phương án A** (cần bật `rs0` cho dev/test & CI trước khi chạy test transaction) |
+| **Batch 2B** | Backend Checkout, Inventory & Cart Concurrency (Pass 2) | 9 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
+| **Batch 3** | Backend Modules phụ, Dữ liệu & Nginx (Pass 3 + Pass 1) | 19 | **OPEN** | Đã chốt **Phương án A** (MongoDB Transaction + `rs0`) |
 | **Batch 4A** | Frontend UI Kit & Storefront còn lại (Pass 4 P2 + Pass 5 + Pass 6 UI Kit) | 17 | **OPEN** | Sau Batch 1 |
 | **Batch 4B** | Frontend Admin & Employee Portal (Pass 6) | 8 | **OPEN** | Sau Batch 4A (tận dụng `Dialog`/`useAsync`) |
 | **Batch 5** | Kiểm thử bảo mật động + Re-run Pass 7 E2E + `UI-05` (tùy chọn) | 3 | **OPEN** | Sau Batch 1–4 |
 
 ---
 
-## 2. Quyết định kiến trúc cần chốt trước Batch 2 & Batch 3
+## 2. Quyết định kiến trúc cho Batch 2 & Batch 3
 
-- **Hiện trạng**:
-  - Hạ tầng production (`docs/deploy-production.md`) sử dụng **MongoDB Atlas** (`mongodb+srv://...`, là replica set — hỗ trợ multi-document transaction).
-  - Tuy nhiên, mã nguồn hiện tại tuân theo **ADR-0011 / NFR-03** (`docs/epics.md:146`): không dùng multi-document transaction để tương thích cả `mongod` standalone khi dev/test cục bộ.
-- **Trạng thái quyết định**: **PENDING** (chọn 1 phương án trước khi chạy Batch 2A/2B & Batch 3):
-  - [ ] **Phương án A (Khuyên dùng cho Production)**: Sử dụng **MongoDB multi-document transaction** cho checkout, hủy đơn, xuất kho, loyalty, review/audit (bật single-node replica set `rs0` trên môi trường dev/test cục bộ), kết hợp atomic claim / `Idempotency-Key`.
-  - [ ] **Phương án B (Giữ nguyên ADR-0011 / Standalone-compatible)**: Không dùng transaction; xử lý toàn bộ Batch 2 & Batch 3 bằng conditional atomic updates, counter/account lock theo user/coupon, trạng thái trung gian `creating` cho `Order`, `Idempotency-Key` và optimistic version (`__v`).
+- **Trạng thái quyết định**: **APPROVED — Phương án A** (chốt ngày 13/12/2026; thay thế quy ước không dùng transaction của `ADR-0011` cũ).
+- **Quyết định áp dụng**:
+  - [x] **Phương án A (Đã chốt)**: Sử dụng **MongoDB multi-document transaction** cho checkout, hủy đơn, xuất kho, loyalty, coupon, review/audit và quản trị staff/taxonomy/address trên **MongoDB Replica Set** (MongoDB Atlas trên production; single-node replica set `rs0` trên dev/test/CI), kết hợp **conditional atomic updates / atomic claim** trên cùng tài nguyên cạnh tranh (số dư loyalty, bộ đếm coupon, `inventoryState`), `Idempotency-Key` cho checkout và retry cho `TransientTransactionError` / `WriteConflict`.
+  - [ ] ~~Phương án B (Giữ nguyên ADR-0011 / Standalone-compatible)~~ — *Không chọn*.
+- **Lưu ý hạ tầng cho Batch 2A**: `.github/workflows/ci.yml` hiện đang chạy service `mongo:7` dạng standalone. Khi triển khai **Batch 2A**, cần cập nhật CI (`.github/workflows/ci.yml`) để khởi động `mongod --replSet rs0` + chạy `rs.initiate()` trước bước `npm run test` / `npm run test:e2e`.
+- **Tài liệu đã đồng bộ**: `docs/source-contract.md`, `docs/prd.md`, `docs/requirements.md`, `docs/epics.md`, `docs/erd.md`, `docs/deploy-production.md`, `README.md`.
 
 ---
 

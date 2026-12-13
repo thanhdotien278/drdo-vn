@@ -24,5 +24,5 @@ Tài liệu này là chỉ mục nguồn phát triển chuẩn cho đợt tái c
 - **Phân quyền Thanh toán:** `employee` chỉ được xác nhận `unpaid -> paid`; chỉ `admin` được đảo ngược `paid -> unpaid`. Mọi thay đổi đều ghi `AuditLog`.
 - **Loyalty & Reviews:** Điểm Loyalty chỉ tích 1 lần khi đơn đạt **`delivered`**; hủy đơn trước `shipped` tự động hoàn `pointsRedeemed` qua `LoyaltyLedger`. Chỉ khách có đơn **`delivered`** mới được viết Review.
 - **Auth & Bảo mật:** Access JWT ngắn hạn + Refresh Token trong `HttpOnly` cookie (rotation & revoke), Forgot/Reset Password qua Email, `helmet` và rate limiting.
-- **Media & Toàn vẹn DB:** Ảnh upload lưu đĩa cục bộ (`/uploads/products`, `/uploads/banners`) qua `StorageService`, tự động nén `.webp`. Dùng conditional atomic updates + compensation (tương thích standalone `mongod` và Atlas).
+- **Media & Toàn vẹn DB:** Ảnh upload lưu đĩa cục bộ (`/uploads/products`, `/uploads/banners`) qua `StorageService`, tự động nén `.webp`. Dùng **MongoDB multi-document transactions** (Replica Set: MongoDB Atlas trên production, single-node `rs0` cho dev/test/CI) kết hợp conditional atomic updates, atomic claim và `Idempotency-Key`.
 - **Exact Roles:** `admin` không mặc nhiên mang role `employee`; backend RBAC là nguồn chân lý duy nhất.

@@ -164,7 +164,7 @@ updated: 2026-12-12
 | **Giao vận & Đổi trả** | Tích hợp API GHN / GHTK tính phí & tạo vận đơn tự động, yêu cầu trả hàng / hoàn tiền sau `shipped` |
 | **Engagement & Auth** | Upload ảnh trong review, chu kỳ nâng/hạ hạng theo năm, đăng nhập Google OAuth / OTP SĐT, 2FA Admin |
 | **Báo cáo & Kênh khác** | Biểu đồ doanh thu 7/30 ngày, báo cáo doanh thu theo `delivered`, xuất CSV/Excel, thao tác hàng loạt, Zalo OA / SMS |
-| **Hạ tầng & SEO sâu** | Chuyển sang Next.js SSR / Blog SEO chuyên sâu, lưu ảnh trên Cloudflare R2 / S3 / CDN, MongoDB multi-document transactions |
+| **Hạ tầng & SEO sâu** | Chuyển sang Next.js SSR / Blog SEO chuyên sâu, lưu ảnh trên Cloudflare R2 / S3 / CDN |
 
 ---
 
@@ -173,7 +173,7 @@ updated: 2026-12-12
 - **Stack:** Backend `Node.js + Express + TypeScript + MongoDB/Mongoose + Zod`; Frontend `React 18 + Vite 6 + TypeScript + React Router 6`.
 - **UI Architecture:** Tailwind CSS + Design Tokens `Botanical Editorial` + Accessible Primitives (Radix/shadcn-style). Gỡ bỏ `global.css` 61KB và mọi code/asset liên quan đến `Minimal Apothecary` và `Botanical Emblem`.
 - **Auth:** Access Token JWT ngắn hạn + Refresh Token trong `HttpOnly` cookie lưu hash session trong DB; Forgot/Reset Password qua Email; `helmet` + rate limiting.
-- **Toàn vẹn dữ liệu:** Giữ cơ chế conditional atomic updates + compensation (tương thích cả standalone `mongod` local và MongoDB Atlas), đảm bảo idempotency cho tồn kho Variant, hoàn điểm khi hủy và tích điểm khi `delivered`.
+- **Toàn vẹn dữ liệu:** Áp dụng **MongoDB multi-document transactions** trên MongoDB Replica Set (MongoDB Atlas trên production; single-node replica set `rs0` trên dev/test/CI) kết hợp conditional atomic updates, atomic claim và `Idempotency-Key`, đảm bảo nhất quán và idempotency cho checkout, tồn kho Variant, coupon, điểm Loyalty và `AuditLog`/Review.
 - **Media Storage:** Local disk `/uploads/products` và `/uploads/banners` sau `StorageService` interface, nén/resize WebP khi upload; sẵn sàng chuyển R2/S3 ở Release 2.
 - **Deployment:** DigitalOcean Droplet + Nginx + PM2 + MongoDB Atlas, kèm quy trình backup/restore định kỳ cho cả MongoDB và thư mục `/uploads`.
 

@@ -41,7 +41,7 @@
 - Ảnh đính kèm review, nâng/hạ hạng Loyalty theo chu kỳ năm.
 - Đăng nhập Google OAuth, OTP SĐT, 2FA Admin.
 - Biểu đồ doanh thu, báo cáo theo `delivered`, xuất CSV/Excel, thao tác hàng loạt, Zalo OA/SMS.
-- Next.js SSR/Blog SEO chuyên sâu, Cloudflare R2/S3/CDN, MongoDB multi-document transactions.
+- Next.js SSR/Blog SEO chuyên sâu, Cloudflare R2/S3/CDN.
 
 ---
 
@@ -198,7 +198,7 @@ Các entity chính trong MongoDB (`erd.md` sẽ được đồng bộ chi tiết
 
 ### Non-Functional Requirements
 - **Bảo mật:** Mật khẩu băm `bcryptjs`, Access JWT ngắn hạn + Refresh Token `HttpOnly` cookie, Forgot Password token băm 1 lần, `helmet`, CORS whitelist, rate limiting cho auth, checkout và tra cứu đơn.
-- **Tính toàn vẹn & Độ tin cậy:** Conditional atomic updates + compensation cho tồn kho Variant, coupon redemption và loyalty ledger (tương thích standalone `mongod` lẫn MongoDB Atlas).
+- **Tính toàn vẹn & Độ tin cậy:** MongoDB multi-document transactions trên Replica Set (MongoDB Atlas trên production, single-node `rs0` cho dev/test/CI) kết hợp conditional atomic updates, atomic claim và `Idempotency-Key` cho checkout, tồn kho Variant, coupon redemption, loyalty ledger và review/audit.
 - **Hiệu năng:** Phân trang toàn bộ danh sách storefront và bảng admin; ảnh upload tự động nén WebP; bundle frontend tối ưu.
 - **Vận hành & Backup:** Log lỗi server không rò rỉ secrets/PII; tài liệu hóa quy trình backup/restore định kỳ cho MongoDB Atlas và thư mục `/uploads`.
 

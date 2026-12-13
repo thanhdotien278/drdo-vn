@@ -8,7 +8,7 @@ Tài liệu chuẩn hóa hạ tầng production cho DrDo.vn trên **DigitalOcean
 
 - **Frontend (`apps/web/dist`)**: Static bundle build bằng Vite, phục vụ trực tiếp qua Nginx tại `/var/www/drdovn/apps/web/dist`.
 - **Backend (`apps/api/dist/server.js`)**: Express API chạy dưới PM2 (`ecosystem.config.cjs`), lắng nghe nội bộ `127.0.0.1:4005`, hỗ trợ graceful shutdown (`SIGTERM`/`SIGINT`) khi `pm2 reload`.
-- **Database**: MongoDB Atlas (`MONGODB_URI` dạng `mongodb+srv://...`).
+- **Database**: MongoDB Atlas (`MONGODB_URI` dạng `mongodb+srv://...`, chạy Replica Set hỗ trợ multi-document transaction).
 - **Uploads cục bộ**: Ảnh WebP lưu tại `/var/www/drdovn/apps/api/uploads/{products,banners}`, Nginx phục vụ trực tiếp với header cache dài hạn.
 
 ---

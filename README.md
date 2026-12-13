@@ -32,7 +32,7 @@ docs/    Release 1 PRD, requirements, epics, ERD, API contract, and QA checklist
 ### Prerequisites
 
 - **Node.js >= 20**
-- **MongoDB** (local `mongod` on `127.0.0.1:27017` or `docker run -d --name drdo-mongo -p 27017:27017 mongo:7`)
+- **MongoDB Replica Set** (MongoDB Atlas, local `mongod --replSet rs0`, or Docker single-node replica set for multi-document transactions: `docker run -d --name drdo-mongo -p 27017:27017 mongo:7 mongod --replSet rs0 --bind_ip_all` followed by `docker exec drdo-mongo mongosh --eval "rs.initiate()"`)
 
 ### Install & Run
 
@@ -65,7 +65,7 @@ npm run dev
 | --- | --- | --- |
 | `NODE_ENV` | `development` | Runtime environment (`development`, `test`, `production`) |
 | `PORT` | `4005` | API server port |
-| `MONGODB_URI` | `mongodb://127.0.0.1:27017/drdo` | MongoDB connection string |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/drdo` | MongoDB connection string (use Replica Set `rs0` / `?directConnection=true` locally or Atlas `mongodb+srv://...` for transactions) |
 | `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed origins (`credentials: true`) |
 | `JWT_SECRET` | `drdo-dev-secret-change-me` | Signing secret for Access JWT (**must override in production**) |
 | `JWT_EXPIRES_IN` | `15m` | Access JWT expiration |
